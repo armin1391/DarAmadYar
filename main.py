@@ -238,10 +238,11 @@ def earning_details_text(user_id: int) -> str:
         "لینک مخصوص حساب شما ساخته شده است. دعوت فقط زمانی معتبر است که فرد جدید برای اولین بار با همین لینک وارد ربات شود.\n"
         f"🔗 لینک شما:\n {link}\n\n"
         "📋 مراحل ثبت دعوت\n"
-        "۱. لینک بالا را کپی کن و برای دوستانت بفرست.\n"
-        "۲. دوستت باید از همان لینک وارد ربات شود.\n"
-        "۳. دوستت باید در کانال های اسپانسری عضو شود.\n"
-        "۴.در صورت خارح شدن از کانال های اسپانسری مبلغ پاداش از شما کسر خواهد شد.\n\n"
+        "۱. لینک بالا را برای دوستانت بفرست.\n"
+        "۲. با ورود اولین‌باره دوستت، به تو اطلاع داده می‌شود.\n"
+        "۳. پس از عضویت او در تمام کانال‌های جوین اجباری، پاداش به کیف پولت اضافه می‌شود.\n"
+        "۴. عضویت او تا ۷ روز بررسی می‌شود؛ خروج از هر کانال در این مدت، پاداش را برمی‌گرداند.\n"
+        "۵. پس از پایان ۷ روز، دیگر محدودیت جوین اجباری برای او وجود ندارد.\n\n"
         "💰 پاداش هر زیرمجموعه‌گیری چقدره؟!\n"
         f"هر دعوت موفق : {reward:,} تومان\n\n"
         f"👥 دعوت‌های ثبت‌شده: {stats['invited']:,}\n"
@@ -278,12 +279,12 @@ def show_earning(chat_id: int, user_id: int) -> None:
 def show_reward_rules(chat_id: int) -> None:
     rules = (
         "🛡 شرایط ثبت و اعتبار پاداش زیرمجموعه‌گیری\n"
-        "پاداش فقط برای زیرمجموعه معتبر طبق قواعد فعلی ربات محاسبه می‌شود.\n\n"
-        "📚 توضیحات\n"
-        "• فرد باید برای اولین بار با لینک اختصاصی شما وارد ربات شود.\n"
-        "• دعوت از خود و ثبت دوباره یک کاربر به‌عنوان دعوت جدید پذیرفته نمی‌شود.\n"
-        "• پاداش پس از ثبت‌نام موفق کاربر جدید، طبق مبلغ تنظیم‌شده در config.py به کیف پول معرف اضافه می‌شود.\n\n"
-        "⚠️ توجه: در نسخه فعلی، عضویت کانال‌های اسپانسر و دوره کنترل ۷روزه هنوز در منطق پرداخت پیاده‌سازی نشده‌اند؛ بنابراین این موارد را شرط فعال و تضمین‌شده در نظر نگیر."
+        "• کاربر باید برای اولین بار با لینک اختصاصی شما وارد ربات شود.\n"
+        "• بلافاصله پس از ورود، پیام ورود زیرمجموعه برای معرف ارسال می‌شود؛ اما هنوز پاداشی واریز نمی‌شود.\n"
+        "• کاربر باید عضو تمام کانال‌های جوین اجباری شود تا پاداش به کیف پول معرف اضافه شود.\n"
+        "• پس از فعال‌شدن پاداش، عضویت کاربر به مدت ۷ روز بررسی می‌شود. خروج از حتی یکی از کانال‌های اجباری در این مدت باعث برگشت پاداش می‌شود.\n"
+        "• پس از پایان ۷ روز، خروج از کانال‌ها دیگر روی پاداش اثر ندارد و کاربر از جوین اجباری معاف می‌شود.\n"
+        "• دعوت از خود یا ثبت دوباره یک کاربر به‌عنوان دعوت جدید پذیرفته نمی‌شود."
     )
     send_message(chat_id, rules, rules_keyboard())
 
@@ -422,6 +423,64 @@ def show_treasury_admin(chat_id: int, user_id: int) -> None:
     )
 
 
+def handle_chat_member_update(update: dict[str, Any]) -> None:
+    """رویداد خروج از کانال را بدون اسکن دوره‌ای و درخواست‌های اضافی بررسی می‌کند."""
+    event = update.get("chat_member") or {}
+    chat = event.get("chat") or {}
+    chat_id = chat.get("id")
+    old_member = event.get("old_chat_member") or {}
+    new_member = event.get("new_chat_member") or {}
+    member_user = new_member.get("user") or old_member.get("user") or {}
+    user_id = member_user.get("id")
+    if chat_id is None or user_id is None:
+        return
+
+    required_ids = {
+        int(item["chat_id"])
+        for item in database.get_required_channels()
+        if item.get("chat_id") is not None
+    }
+    try:
+        channel_id = int(chat_id)
+        invited_user_id = int(user_id)
+    except (TypeError, ValueError):
+        return
+    if channel_id not in required_ids:
+        return
+
+    old_status = str(old_member.get("status") or "").lower()
+    new_status = str(new_member.get("status") or "").lower()
+    old_present = old_status in ("member", "administrator", "creator", "admin", "owner") or (
+        old_status == "restricted" and old_member.get("is_member") is True
+    )
+    new_absent = new_status in ("left", "kicked", "banned") or (
+        new_status == "restricted" and new_member.get("is_member") is False
+    )
+    if not old_present or not new_absent:
+        return
+
+    result = database.reverse_referral_reward(invited_user_id, channel_id)
+    if not result.get("ok"):
+        return
+    try:
+        send_message(
+            int(result["referrer_id"]),
+            "⚠️ پاداش زیرمجموعه‌گیری برگشت داده شد.\n"
+            f"کاربر دعوت‌شده شما از یکی از کانال‌های جوین اجباری خارج شد و مبلغ {int(result['amount']):,} تومان از پاداش او کسر شد.",
+            MAIN_KEYBOARD,
+        )
+    except Exception as exc:
+        logger.warning("اعلان برگشت پاداش به معرف ارسال نشد: %s", exc)
+    try:
+        send_message(
+            invited_user_id,
+            "⚠️ چون در دوره بررسی ۷روزه از یکی از کانال‌های جوین اجباری خارج شدی، پاداش دعوتت از کیف پول معرف برگشت داده شد. تا پایان دوره باید عضو کانال‌های اجباری بمانی.",
+            MAIN_KEYBOARD,
+        )
+    except Exception as exc:
+        logger.warning("اعلان خروج از کانال به زیرمجموعه ارسال نشد: %s", exc)
+
+
 def handle_callback(callback: dict[str, Any]) -> None:
     callback_id = str(callback.get("id", ""))
     data = str(callback.get("data", ""))
@@ -555,15 +614,17 @@ def handle_user_message(message: dict[str, Any]) -> None:
             referrer_id=referrer_id,
             invite_reward=int(getattr(config, "INVITE_REWARD", 500)),
         )
-        if result["reward_paid"]:
+        if result.get("referral_created") and result.get("referrer_id"):
             try:
                 send_message(
                     int(result["referrer_id"]),
-                    f"🎉 یک دعوت جدید با لینک تو ثبت شد؛ {int(getattr(config, 'INVITE_REWARD', 500)):,} تومان به کیف پولت اضافه شد.",
+                    "🎉🎊 یک زیرمجموعه جدید با لینک شما وارد شد!\n"
+                    "برای دریافت پاداش، کاربر باید عضو تمام کانال‌های جوین اجباری شود.\n"
+                    "بعد از تکمیل عضویت، پاداش به کیف پول شما اضافه می‌شود و عضویت او تا ۷ روز بررسی خواهد شد.",
                     MAIN_KEYBOARD,
                 )
             except Exception as exc:
-                logger.warning("ارسال اعلان پاداش دعوت انجام نشد: %s", exc)
+                logger.warning("ارسال اعلان ورود زیرمجموعه ناموفق بود: %s", exc)
         if sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
             show_main_menu(chat_id, user.get("first_name", ""), user_id)
         return
@@ -699,8 +760,9 @@ def handle_user_message(message: dict[str, Any]) -> None:
             "📖 راهنمای درآمد یار\n\n"
             "۱. از بخش «کسب درآمد» لینک اختصاصی خودت را دریافت کن.\n"
             "۲. کاربر جدید باید برای اولین بار از همان لینک وارد ربات شود.\n"
-            "۳. پاداش مطابق مبلغ تنظیم‌شده در config.py به کیف پول معرف اضافه می‌شود.\n"
-            "۴. موجودی و دعوت‌ها را از بخش «کیف پول» ببین.",
+            "۳. او باید عضو تمام کانال‌های جوین اجباری شود تا پاداش به کیف پولت اضافه شود.\n"
+            "۴. عضویت او تا ۷ روز بررسی می‌شود؛ خروج در این مدت باعث برگشت پاداش می‌شود.\n"
+            "۵. بعد از ۷ روز، محدودیت جوین اجباری برای او تمام می‌شود.",
             MAIN_KEYBOARD,
         )
         return
@@ -745,11 +807,21 @@ def run() -> None:
     logger.info("ربات درآمد یار با نام @%s متصل شد.", BOT_USERNAME)
 
     offset = 0
+    last_referral_finalize = 0.0
     while True:
         try:
+            now = time.monotonic()
+            if now - last_referral_finalize >= 60:
+                database.finalize_expired_referrals()
+                last_referral_finalize = now
+
             result = api_request(
                 "getUpdates",
-                params={"offset": offset, "timeout": config.POLLING_TIMEOUT},
+                params={
+                    "offset": offset,
+                    "timeout": config.POLLING_TIMEOUT,
+                    "allowed_updates": '["message","callback_query","pre_checkout_query","chat_member"]',
+                },
             )
             for update in result.get("result", []):
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
@@ -760,6 +832,8 @@ def run() -> None:
                         handle_callback(update["callback_query"])
                     elif update.get("pre_checkout_query"):
                         sponsor_payments.handle_pre_checkout_query(update["pre_checkout_query"])
+                    elif update.get("chat_member"):
+                        handle_chat_member_update(update)
                 except Exception as exc:
                     logger.error("پردازش رویداد ناموفق بود: %s", exc)
         except KeyboardInterrupt:
