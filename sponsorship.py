@@ -103,6 +103,7 @@ _answer_callback: Callable | None = None
 _api_request: Callable | None = None
 _is_admin: Callable | None = None
 _main_keyboard: dict | None = None
+_main_keyboard_for: Callable | None = None
 
 
 def configure(
@@ -112,15 +113,23 @@ def configure(
     api_request: Callable,
     is_admin: Callable,
     main_keyboard: dict,
+    main_keyboard_for: Callable | None = None,
 ) -> None:
     global _send_message, _send_photo, _answer_callback
-    global _api_request, _is_admin, _main_keyboard
+    global _api_request, _is_admin, _main_keyboard, _main_keyboard_for
     _send_message = send_message
     _send_photo = send_photo
     _answer_callback = answer_callback
     _api_request = api_request
     _is_admin = is_admin
     _main_keyboard = main_keyboard
+    _main_keyboard_for = main_keyboard_for
+
+
+def _keyboard_for_user(user_id: int) -> dict:
+    if _main_keyboard_for:
+        return _main_keyboard_for(int(user_id))
+    return _main_keyboard
 
 
 def require_membership(user_id: int, chat_id: int, bot_id: int) -> bool:
@@ -153,7 +162,7 @@ def start_sponsor(chat_id: int, user_id: int) -> None:
 
 def _cancel(chat_id: int, user_id: int, message: str = "فرایند اسپانسر شدن لغو شد.") -> None:
     database.clear_user_state(user_id)
-    _send_message(chat_id, message, _main_keyboard)
+    _send_message(chat_id, message, _keyboard_for_user(user_id))
 
 
 def _admin_panel_keyboard() -> dict:
@@ -326,8 +335,8 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
     if data == "membership:check":
         _answer_callback(str(callback.get("id", "")), "در حال بررسی عضویت...")
         if require_membership(user_id, chat_id, bot_id):
-            _send_message(chat_id, "✅ عضویت شما تأیید شد.", _main_keyboard)
-            _send_message(chat_id, "به منوی اصلی خوش آمدی.", _main_keyboard)
+            _send_message(chat_id, "✅ عضویت شما تأیید شد.", _keyboard_for_user(user_id))
+            _send_message(chat_id, "به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
         return True
 
     if data.startswith("required:"):
@@ -448,7 +457,7 @@ def handle_message(message: dict[str, Any]) -> bool:
         return True
 
     if text == "🏠 بازگشت به صفحه اصلی":
-        _send_message(chat_id, "صفحه اصلی", _main_keyboard)
+        _send_message(chat_id, "صفحه اصلی", _keyboard_for_user(user_id))
         return True
 
     if state and state["state"] == "required_add_channel":
@@ -498,59 +507,3 @@ def handle_message(message: dict[str, Any]) -> bool:
 
     if state["state"] == "sponsor_count":
         normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")).replace(",", "").replace("٬", "").strip()
-        try:
-            count = int(normalized)
-        except ValueError:
-            _send_message(chat_id, "تعداد را فقط به‌صورت عدد وارد کن؛ از ۱ تا ۱۰۰۰.")
-            return True
-        if not 1 <= count <= 1000:
-            _send_message(chat_id, "تعداد ممبر باید بین ۱ تا ۱۰۰۰ باشد.")
-            return True
-        unit_price = max(0, int(getattr(config, "SPONSOR_PRICE_PER_MEMBER", 1000)))
-        amount = count * unit_price
-        data = dict(state["data"])
-        data.update({"member_count": count, "amount": amount})
-        database.set_user_state(user_id, "sponsor_confirm", data)
-        _send_message(chat_id, f"📋 خلاصه سفارش اسپانسر\n\nکانال: {data['channel_username']}\nتعداد ممبر درخواستی: {count:,}\nقیمت هر ممبر: {unit_price:,} تومان\nمبلغ سفارش شما: {amount:,} تومان\n\nسفارش را تأیید می‌کنی؟", {
-            "inline_keyboard": [[
-                {"text": "✅ تأیید", "callback_data": "sponsor:confirm"},
-                {"text": "❌ لغو", "callback_data": "sponsor:cancel"},
-            ]]
-        })
-        return True
-
-    if state["state"] == "sponsor_receipt":
-        photos = message.get("photo") or []
-        if not photos:
-            _send_message(chat_id, "لطفاً رسید را به‌صورت عکس ارسال کن، نه متن یا فایل.")
-            return True
-        photo_id = str(photos[-1].get("file_id") or "")
-        if not photo_id:
-            _send_message(chat_id, "دریافت عکس ناموفق بود؛ دوباره ارسال کن.")
-            return True
-        if not _configured_admin_ids():
-            _send_message(chat_id, "شناسه ادمین‌ها در config.py تنظیم نشده است؛ فعلاً امکان ارسال سفارش برای بررسی وجود ندارد.")
-            return True
-        data = state["data"]
-        order_id = database.create_sponsor_order(
-            user_id=user_id,
-            username=user.get("username"),
-            channel_username=data["channel_username"],
-            channel_id=int(data["channel_id"]),
-            channel_title=data.get("channel_title", ""),
-            member_count=int(data["member_count"]),
-            amount=int(data["amount"]),
-            receipt_file_id=photo_id,
-        )
-        database.clear_user_state(user_id)
-        _send_message(
-            chat_id,
-            "✅ رسید و اطلاعات سفارش برای بررسی به تیم مدیریت ارسال شد.\n"
-            "صبور باشید تا درخواست بررسی شود. پس از تأیید، کانال شما در جوین اجباری قرار می‌گیرد.\n"
-            "در صورت داشتن سؤال با تیم مدیریت در ارتباط باشید.",
-            _main_keyboard,
-        )
-        _send_sponsor_order_to_admins(order_id, photo_id)
-        return True
-
-    return False
