@@ -473,6 +473,29 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         details["member_count"] = count
         details["amount"] = amount
+
+        if str(details.get("payment_method") or "bale") == "card":
+            card_number = database.get_app_setting("sponsor_payment_card", "").strip()
+            if not card_number:
+                _send(chat_id, "روش کارت‌به‌کارت فعال است اما شماره کارت ثبت نشده؛ لطفاً با پشتیبانی تماس بگیرید.")
+                return True
+            database.set_user_state(user_id, "sponsor_card_wait_action", details)
+            _send(
+                chat_id,
+                "📋 خلاصه سفارش اسپانسری\n\n"
+                f"مبلغ: {amount:,} تومان\n"
+                f"تعداد ممبر: {count:,}\n\n"
+                f"مبلغ {amount:,} تومان را به شماره کارت زیر پرداخت نمایید و از واریز خود اسکرین‌شات بگیرید:\n"
+                f"💳 شماره کارت: {card_number}",
+                {
+                    "inline_keyboard": [
+                        [{"text": "✅ پرداخت کردم", "callback_data": "sponsor:card_paid"}],
+                        [{"text": "❌ لغو", "callback_data": "sponsor:cancel"}],
+                    ]
+                },
+            )
+            return True
+
         database.set_user_state(user_id, "sponsor_confirm", details)
         _send(
             chat_id,
@@ -481,12 +504,10 @@ def handle_message(message: dict[str, Any]) -> bool:
             f"مبلغ قابل پرداخت: {amount:,} تومان\n\n"
             "آیا با اسپانسر شدن با این مبلغ موافق هستید؟",
             {
-                "inline_keyboard": [
-                    [
-                        {"text": "❌ خیر", "callback_data": "sponsor:cancel"},
-                        {"text": ("💳 ادامه پرداخت کارت‌به‌کارت" if details["payment_method"] == "card" else "✅ پرداخت با کیف‌پول بله"), "callback_data": "sponsor:confirm"},
-                    ]
-                ]
+                "inline_keyboard": [[
+                    {"text": "❌ خیر", "callback_data": "sponsor:cancel"},
+                    {"text": "✅ پرداخت با کیف‌پول بله", "callback_data": "sponsor:confirm"},
+                ]]
             },
         )
         return True
