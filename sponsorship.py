@@ -230,6 +230,7 @@ def _admin_panel_keyboard() -> dict:
         "keyboard": [
             [{"text": "📢 مدیریت جوین اجباری"}],
             [{"text": "📋 درخواست‌های اسپانسر"}],
+            [{"text": "💳 تنظیمات پرداخت اسپانسر"}],
             [{"text": "📊 آمار ربات"}],
             [{"text": "🏠 بازگشت به صفحه اصلی"}],
         ],
@@ -273,6 +274,27 @@ def show_pending_sponsor_orders(chat_id: int, user_id: int) -> None:
         _send_message(chat_id, caption, keyboard)
 
     _send_message(chat_id, "پایان فهرست درخواست‌های در انتظار بررسی.", _admin_panel_keyboard())
+
+
+def show_payment_settings(chat_id: int, user_id: int) -> None:
+    if not _is_admin(user_id):
+        _send_message(chat_id, "⛔️ دسترسی غیرمجاز.", _main_keyboard)
+        return
+    method = database.get_app_setting("sponsor_payment_method", "bale")
+    card = database.get_app_setting("sponsor_payment_card", "")
+    method_text = "پرداخت داخل بله" if method == "bale" else "کارت‌به‌کارت با رسید"
+    _send_message(
+        chat_id,
+        "💳 تنظیمات پرداخت اسپانسر\\n\\n"
+        f"روش فعال فعلی: {method_text}\\n"
+        f"شماره کارت: {card if card else 'ثبت نشده'}\\n\\n"
+        "برای تغییر شماره کارت یا جابه‌جایی روش پرداخت، یکی از گزینه‌ها را انتخاب کنید:",
+        {"inline_keyboard": [
+            [{"text": "✏️ تغییر شماره کارت", "callback_data": "sponsorpay:card"}],
+            [{"text": ("🔁 تغییر به کارت‌به‌کارت" if method == "bale" else "🔁 تغییر به پرداخت داخل بله"), "callback_data": "sponsorpay:toggle"}],
+            [{"text": "🔙 بازگشت به پنل مدیریت", "callback_data": "sponsorpay:back"}],
+        ]},
+    )
 
 
 def show_admin_panel(chat_id: int, user_id: int) -> None:
@@ -399,6 +421,55 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             _send_message(chat_id, "به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
         return True
 
+    if data.startswith("sponsorpay:"):
+        if not _is_admin(user_id):
+            _answer_callback(str(callback.get("id", "")), "دسترسی غیرمجاز.")
+            return True
+        action = data.split(":", 1)[1]
+        if action == "settings":
+            method = database.get_app_setting("sponsor_payment_method", "bale")
+            card = database.get_app_setting("sponsor_payment_card", "")
+            method_text = "پرداخت داخل بله" if method == "bale" else "کارت‌به‌کارت با رسید"
+            _answer_callback(str(callback.get("id", "")))
+            _send_message(
+                chat_id,
+                "💳 تنظیمات پرداخت اسپانسر\\n\\n"
+                f"روش فعال فعلی: {method_text}\\n"
+                f"شماره کارت: {card if card else 'ثبت نشده'}\\n\\n"
+                "از گزینه‌های زیر برای تغییر تنظیمات استفاده کنید:",
+                {"inline_keyboard": [
+                    [{"text": "✏️ تغییر شماره کارت", "callback_data": "sponsorpay:card"}],
+                    [{"text": ("🔁 تغییر به کارت‌به‌کارت" if method == "bale" else "🔁 تغییر به پرداخت داخل بله"), "callback_data": "sponsorpay:toggle"}],
+                    [{"text": "🔙 بازگشت به پنل مدیریت", "callback_data": "sponsorpay:back"}],
+                ]},
+            )
+            return True
+        if action == "card":
+            database.set_user_state(user_id, "sponsor_payment_card_input", {})
+            _answer_callback(str(callback.get("id", "")))
+            _send_message(chat_id, "شماره کارت ۱۶ رقمی را بدون فاصله یا با فاصله ارسال کنید. این اطلاعات فقط در دیتابیس ربات ذخیره می‌شود.")
+            return True
+        if action == "toggle":
+            current = database.get_app_setting("sponsor_payment_method", "bale")
+            if current == "bale":
+                if not database.get_app_setting("sponsor_payment_card", "").strip():
+                    _answer_callback(str(callback.get("id", "")), "ابتدا شماره کارت را ثبت کنید.")
+                    _send_message(chat_id, "برای فعال‌کردن کارت‌به‌کارت، ابتدا گزینه «تغییر شماره کارت» را انتخاب و شماره کارت را ثبت کنید.")
+                    return True
+                new_method = "card"
+            else:
+                new_method = "bale"
+            database.set_app_setting("sponsor_payment_method", new_method)
+            _answer_callback(str(callback.get("id", "")), "روش پرداخت تغییر کرد.")
+            show_payment_settings(chat_id, user_id)
+            return True
+        if action == "back":
+            _answer_callback(str(callback.get("id", "")))
+            show_admin_panel(chat_id, user_id)
+            return True
+        _answer_callback(str(callback.get("id", "")), "عملیات نامعتبر است.")
+        return True
+
     if data.startswith("required:"):
         if not _is_admin(user_id):
             _answer_callback(str(callback.get("id", "")), "دسترسی غیرمجاز.")
@@ -516,6 +587,10 @@ def handle_message(message: dict[str, Any]) -> bool:
         show_pending_sponsor_orders(chat_id, user_id)
         return True
 
+    if text == "💳 تنظیمات پرداخت اسپانسر":
+        show_payment_settings(chat_id, user_id)
+        return True
+
     if text == "🏠 بازگشت به صفحه اصلی":
         _send_message(chat_id, "صفحه اصلی", _keyboard_for_user(user_id))
         return True
@@ -556,6 +631,22 @@ def handle_message(message: dict[str, Any]) -> bool:
             show_required_channels(chat_id, user_id)
         except Exception as exc:
             _send_message(chat_id, f"کانال بررسی نشد: {exc}")
+        return True
+
+    if state and state.get("state") == "sponsor_payment_card_input":
+        if not _is_admin(user_id):
+            database.clear_user_state(user_id)
+            _send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
+            return True
+        normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        card_number = "".join(ch for ch in normalized if ch.isdigit())
+        if len(card_number) != 16:
+            _send_message(chat_id, "شماره کارت معتبر نیست. لطفاً دقیقاً ۱۶ رقم ارسال کنید.")
+            return True
+        database.set_app_setting("sponsor_payment_card", card_number)
+        database.clear_user_state(user_id)
+        _send_message(chat_id, "✅ شماره کارت با موفقیت در دیتابیس ذخیره شد.")
+        show_payment_settings(chat_id, user_id)
         return True
 
     if not state:
