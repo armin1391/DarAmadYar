@@ -18,3 +18,12 @@ REQUEST_TIMEOUT = 40
 # فاصله ارسال پیام‌ها برای جلوگیری از محدودیت API
 GLOBAL_SEND_INTERVAL = 0.12
 CHAT_SEND_INTERVAL = 1.1
+
+
+# تنظیمات سفارش اسپانسر
+# قیمت هر ممبر به تومان؛ برای مثال ۱۰۰ ممبر = ۱۰۰٬۰۰۰ تومان
+SPONSOR_PRICE_PER_MEMBER = 1000
+
+# شماره کارت مقصد پرداخت سفارش اسپانسر
+# مقدار واقعی را فقط در config.py محلی و با اجازه صاحب حساب پرداخت تنظیم کنید.
+SPONSOR_PAYMENT_CARD = "SET_TEST_CARD_NUMBER"
