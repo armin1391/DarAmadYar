@@ -86,14 +86,14 @@ def _notify_admins(order_id: int) -> None:
         return
     username = f"@{order['username']}" if order.get("username") else "ندارد"
     caption = (
-        "🆕 پرداخت موفق سفارش اسپانسری\\n\\n"
-        f"یوزرنیم کاربر: {username}\\n"
-        f"آیدی عددی کاربر: {order['user_id']}\\n"
-        f"کانال: {order['channel_username']}\\n"
-        f"تعداد سفارش ممبر: {order['member_count']:,}\\n"
-        f"مبلغ پرداخت‌شده: {order['amount']:,} تومان\\n"
-        f"شماره سفارش: {order_id}\\n"
-        f"شناسه تراکنش بله: {order.get('payment_charge_id') or 'ثبت نشده'}\\n\\n"
+        "🆕 پرداخت موفق سفارش اسپانسری\n\n"
+        f"یوزرنیم کاربر: {username}\n"
+        f"آیدی عددی کاربر: {order['user_id']}\n"
+        f"کانال: {order['channel_username']}\n"
+        f"تعداد سفارش ممبر: {order['member_count']:,}\n"
+        f"مبلغ پرداخت‌شده: {order['amount']:,} تومان\n"
+        f"شماره سفارش: {order_id}\n"
+        f"شناسه تراکنش بله: {order.get('payment_charge_id') or 'ثبت نشده'}\n\n"
         "پرداخت توسط بله تأیید شده است. آیا کانال و سفارش را از نظر شرایط تبلیغاتی تأیید می‌کنید؟"
     )
     keyboard = {
@@ -199,9 +199,9 @@ def _create_invoice(user_id: int, chat_id: int, data_order: dict) -> None:
 
     _send(
         chat_id,
-        "🧾 فاکتور پرداخت بله ارسال شد.\\n"
-        f"تعداد ممبر: {member_count:,}\\n"
-        f"مبلغ: {amount_toman:,} تومان\\n\\n"
+        "🧾 فاکتور پرداخت بله ارسال شد.\n"
+        f"تعداد ممبر: {member_count:,}\n"
+        f"مبلغ: {amount_toman:,} تومان\n\n"
         "پرداخت را از داخل کیف‌پول بله تکمیل کنید. پس از تأیید پرداخت توسط بله، سفارش به‌صورت خودکار برای مدیریت ارسال می‌شود.",
     )
 
@@ -362,8 +362,8 @@ def handle_successful_payment(message: dict[str, Any]) -> bool:
         _notify_admins(order_id)
         _send(
             chat_id,
-            "✅ پرداخت شما با موفقیت توسط بله تأیید شد و سفارش برای بررسی مدیریت ارسال شد.\\n"
-            f"شماره سفارش: {order_id}\\n"
+            "✅ پرداخت شما با موفقیت توسط بله تأیید شد و سفارش برای بررسی مدیریت ارسال شد.\n"
+            f"شماره سفارش: {order_id}\n"
             f"مبلغ: {int(data['amount']):,} تومان",
         )
     else:
@@ -397,7 +397,7 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         _send(
             int(order["user_id"]),
-            "💬 پیام مدیریت درآمد یار درباره درخواست اسپانسری شما:\\n\\n" + text,
+            "💬 پیام مدیریت درآمد یار درباره درخواست اسپانسری شما:\n\n" + text,
         )
         _send(chat_id, "✅ پیام شما برای کاربر ارسال شد.")
         return True
@@ -430,9 +430,9 @@ def handle_message(message: dict[str, Any]) -> bool:
         database.set_user_state(user_id, "sponsor_confirm", details)
         _send(
             chat_id,
-            "📋 پیش‌نمایش سفارش اسپانسری\\n\\n"
-            f"تعداد ممبر: {count:,}\\n"
-            f"مبلغ قابل پرداخت: {amount:,} تومان\\n\\n"
+            "📋 پیش‌نمایش سفارش اسپانسری\n\n"
+            f"تعداد ممبر: {count:,}\n"
+            f"مبلغ قابل پرداخت: {amount:,} تومان\n\n"
             "آیا با اسپانسر شدن با این مبلغ موافق هستید؟",
             {
                 "inline_keyboard": [
