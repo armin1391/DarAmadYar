@@ -550,5 +550,4 @@ def handle_message(message: dict[str, Any]) -> bool:
             _send_message(chat_id, "کانالی با این یوزرنیم پیدا نشد یا دسترسی بررسی آن وجود ندارد. آیدی را بررسی و دوباره ارسال کن.")
         return True
 
-    if state["state"] == "sponsor_count":
     return False
