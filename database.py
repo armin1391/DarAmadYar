@@ -448,3 +448,20 @@ def remove_required_channel(channel_id: int) -> bool:
             (int(channel_id),),
         )
         return cur.rowcount > 0
+
+
+def get_pending_sponsor_orders(limit: int = 20) -> list[dict]:
+    """درخواست‌های اسپانسر که هنوز توسط ادمین بررسی نشده‌اند."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT so.*, u.first_name
+            FROM sponsor_orders so
+            JOIN users u ON u.user_id = so.user_id
+            WHERE so.status = 'pending'
+            ORDER BY so.id ASC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 100)),),
+        ).fetchall()
+        return [dict(row) for row in rows]
