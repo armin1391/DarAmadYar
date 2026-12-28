@@ -478,11 +478,31 @@ def referral_membership_monitor() -> None:
                             request_session=worker_session,
                         ).get("result") or {}
                     except Exception as exc:
-                        logger.warning(
-                            "بررسی عضویت زیرمجموعه %s در کانال %s ناموفق بود؛ خروج ثبت نشد: %s",
-                            invited_user_id, channel.get("username"), exc,
+                        # در API بله عضو خارج‌شده ممکن است به‌جای status=left با خطای «عضو پیدا نشد» برگردد.
+                        error_text = str(exc).lower()
+                        not_member_error = any(
+                            marker in error_text
+                            for marker in (
+                                "user not found",
+                                "member not found",
+                                "participant not found",
+                                "not a member",
+                                "user_id_invalid",
+                                "user id is invalid",
+                            )
                         )
-                        continue
+                        if not not_member_error:
+                            logger.warning(
+                                "بررسی عضویت زیرمجموعه %s در کانال %s ناموفق بود؛ خروج ثبت نشد: %s",
+                                invited_user_id, channel.get("username"), exc,
+                            )
+                            continue
+                        result = database.reverse_referral_reward(
+                            invited_user_id, int(channel["chat_id"])
+                        )
+                        if result.get("ok"):
+                            _referral_notification_queue.put(result)
+                        break
 
                     status = str(member.get("status") or "").lower()
                     if not status:
