@@ -61,6 +61,13 @@ def is_admin(user_id: int) -> bool:
         return False
 
 
+def main_keyboard_for(user_id: int) -> dict:
+    keyboard = [row[:] for row in MAIN_KEYBOARD["keyboard"]]
+    if is_admin(user_id):
+        keyboard.append([{"text": "🛠 پنل مدیریت"}])
+    return {"keyboard": keyboard, "resize_keyboard": True}
+
+
 def api_request(
     method: str,
     payload: dict[str, Any] | None = None,
@@ -156,7 +163,7 @@ def answer_callback(callback_id: str, text: str = "") -> None:
     api_request("answerCallbackQuery", payload=payload)
 
 
-def show_main_menu(chat_id: int, first_name: str = "") -> None:
+def show_main_menu(chat_id: int, first_name: str = "", user_id: int | None = None) -> None:
     channel_username = str(getattr(config, "MAIN_CHANNEL_USERNAME", "@ProPool_money")).strip()
     if channel_username and not channel_username.startswith("@"):
         channel_username = "@" + channel_username
@@ -166,7 +173,8 @@ def show_main_menu(chat_id: int, first_name: str = "") -> None:
         f" {channel_username}\n"
         "اگه مشکلی با ربات داشتی کافیه /start کنی ربات رو دوباره"
     )
-    send_message(chat_id, welcome, MAIN_KEYBOARD)
+    menu_user_id = int(user_id if user_id is not None else chat_id)
+    send_message(chat_id, welcome, main_keyboard_for(menu_user_id))
 
 
 sponsorship.configure(
@@ -176,6 +184,7 @@ sponsorship.configure(
     api_request=api_request,
     is_admin=is_admin,
     main_keyboard=MAIN_KEYBOARD,
+    main_keyboard_for=main_keyboard_for,
 )
 
 
@@ -451,7 +460,7 @@ def handle_callback(callback: dict[str, Any]) -> None:
             show_reward_rules(int(chat_id))
         elif data == "earning:home" and chat_id is not None:
             answer_callback(callback_id)
-            show_main_menu(int(chat_id), str(user.get("first_name") or ""))
+            show_main_menu(int(chat_id), str(user.get("first_name") or ""), int(user_id) if user_id is not None else None)
         elif data == "earning:details" and chat_id is not None and user_id is not None:
             answer_callback(callback_id)
             send_message(int(chat_id), earning_details_text(int(user_id)), earning_keyboard(int(user_id)))
@@ -496,7 +505,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
             except Exception as exc:
                 logger.warning("ارسال اعلان پاداش دعوت انجام نشد: %s", exc)
         if sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
-            show_main_menu(chat_id, user.get("first_name", ""))
+            show_main_menu(chat_id, user.get("first_name", ""), user_id)
         return
 
     database.register_user(
