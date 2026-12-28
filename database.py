@@ -79,6 +79,7 @@ def init_db() -> None:
                 amount INTEGER NOT NULL CHECK(amount >= 0),
                 receipt_file_id TEXT NOT NULL DEFAULT '',
                 payment_charge_id TEXT,
+                provider_reference TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 reviewed_by INTEGER,
@@ -103,6 +104,8 @@ def init_db() -> None:
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(sponsor_orders)").fetchall()}
         if "payment_charge_id" not in columns:
             conn.execute("ALTER TABLE sponsor_orders ADD COLUMN payment_charge_id TEXT")
+        if "provider_reference" not in columns:
+            conn.execute("ALTER TABLE sponsor_orders ADD COLUMN provider_reference TEXT")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_sponsor_orders_payment_charge "
             "ON sponsor_orders(payment_charge_id) WHERE payment_charge_id IS NOT NULL AND payment_charge_id != ''"
@@ -495,6 +498,7 @@ def create_paid_sponsor_order(
     member_count: int,
     amount: int,
     payment_charge_id: str,
+    provider_reference: str = "",
 ) -> dict:
     if not payment_charge_id:
         raise ValueError("شناسه تراکنش بله خالی است.")
@@ -509,12 +513,13 @@ def create_paid_sponsor_order(
             """
             INSERT INTO sponsor_orders
                 (user_id, username, channel_username, channel_id, channel_title,
-                 member_count, amount, receipt_file_id, payment_charge_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+                 member_count, amount, receipt_file_id, payment_charge_id, provider_reference)
+            VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)
             """,
             (
                 int(user_id), username, str(channel_username), int(channel_id),
                 str(channel_title), int(member_count), int(amount), str(payment_charge_id),
+                str(provider_reference or ""),
             ),
         )
         return {"order_id": int(cur.lastrowid), "created": True}
