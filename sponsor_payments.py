@@ -87,18 +87,18 @@ def _notify_admins(order_id: int) -> None:
     username = f"@{order['username']}" if order.get("username") else "ندارد"
     is_manual = bool(order.get("receipt_file_id"))
     caption = (
-        ("🆕 درخواست پرداخت کارت‌به‌کارت سفارش اسپانسری\\n\\n" if is_manual
-         else "🆕 پرداخت موفق سفارش اسپانسری\\n\\n")
-        + f"یوزرنیم کاربر: {username}\\n"
-        + f"آیدی عددی کاربر: {order['user_id']}\\n"
-        + f"کانال: {order['channel_username']}\\n"
-        + f"تعداد سفارش ممبر: {order['member_count']:,}\\n"
-        + f"مبلغ سفارش: {order['amount']:,} تومان\\n"
-        + f"شماره سفارش: {order_id}\\n"
-        + ( "روش پرداخت: کارت‌به‌کارت؛ رسید پیوست شده است.\\n" if is_manual
-            else f"شناسه یکتای پرداخت: {order.get('payment_charge_id') or 'ثبت نشده'}\\n"
-                 f"شماره پیگیری درگاه: {order.get('provider_reference') or 'ثبت نشده'}\\n")
-        + "\\n"
+        ("🆕 درخواست پرداخت کارت‌به‌کارت سفارش اسپانسری\n\n" if is_manual
+         else "🆕 پرداخت موفق سفارش اسپانسری\n\n")
+        + f"یوزرنیم کاربر: {username}\n"
+        + f"آیدی عددی کاربر: {order['user_id']}\n"
+        + f"کانال: {order['channel_username']}\n"
+        + f"تعداد سفارش ممبر: {order['member_count']:,}\n"
+        + f"مبلغ سفارش: {order['amount']:,} تومان\n"
+        + f"شماره سفارش: {order_id}\n"
+        + ( "روش پرداخت: کارت‌به‌کارت؛ رسید پیوست شده است.\n" if is_manual
+            else f"شناسه یکتای پرداخت: {order.get('payment_charge_id') or 'ثبت نشده'}\n"
+                 f"شماره پیگیری درگاه: {order.get('provider_reference') or 'ثبت نشده'}\n")
+        + "\n"
         + ("رسید واریز را بررسی کنید. تأیید یا رد سفارش مثل روال قبلی انجام می‌شود."
            if is_manual else
            "پرداخت توسط بله تأیید شده است. رد سفارش به‌تنهایی وجه را بازپرداخت نمی‌کند. آیا کانال و سفارش را از نظر شرایط تبلیغاتی تأیید می‌کنید؟")
@@ -242,10 +242,10 @@ def handle_callback(callback: dict[str, Any]) -> bool:
             _answer(callback)
             _send(
                 chat_id,
-                "💳 اطلاعات پرداخت سفارش اسپانسری\\n\\n"
-                f"تعداد ممبر: {int(details['member_count']):,}\\n"
-                f"مبلغ قابل پرداخت: {int(details['amount']):,} تومان\\n"
-                f"شماره کارت: {card_number}\\n\\n"
+                "💳 اطلاعات پرداخت سفارش اسپانسری\n\n"
+                f"تعداد ممبر: {int(details['member_count']):,}\n"
+                f"مبلغ قابل پرداخت: {int(details['amount']):,} تومان\n"
+                f"شماره کارت: {card_number}\n\n"
                 "مبلغ را به شماره کارت بالا واریز کنید، سپس از رسید واریز تصویر واضح بگیرید و دکمه «پرداخت کردم» را بزنید. ارسال تصویر رسید الزامی است.",
                 {"inline_keyboard": [
                     [{"text": "✅ پرداخت کردم", "callback_data": "sponsor:card_paid"}],
@@ -264,7 +264,7 @@ def handle_callback(callback: dict[str, Any]) -> bool:
             return True
         database.set_user_state(user_id, "sponsor_card_wait_receipt", dict(state.get("data") or {}))
         _answer(callback, "لطفاً تصویر رسید را ارسال کنید.")
-        _send(chat_id, "📸 حالا تصویر رسید واریز را به‌صورت عکس ارسال کنید. بدون تصویر رسید، سفارش برای مدیریت ارسال نمی‌شود.\\nبرای لغو، دکمه زیر را بزنید.", {
+        _send(chat_id, "📸 حالا تصویر رسید واریز را به‌صورت عکس ارسال کنید. بدون تصویر رسید، سفارش برای مدیریت ارسال نمی‌شود.\nبرای لغو، دکمه زیر را بزنید.", {
             "inline_keyboard": [[{"text": "❌ لغو خرید", "callback_data": "sponsor:cancel"}]]
         })
         return True
@@ -522,7 +522,7 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         database.clear_user_state(user_id)
         _notify_admins(order_id)
-        _send(chat_id, f"✅ تصویر رسید دریافت شد و سفارش برای بررسی مدیریت ارسال شد.\\nشماره سفارش: {order_id}\\nپس از بررسی مدیر، نتیجه برای شما ارسال می‌شود.")
+        _send(chat_id, f"✅ تصویر رسید دریافت شد و سفارش برای بررسی مدیریت ارسال شد.\nشماره سفارش: {order_id}\nپس از بررسی مدیر، نتیجه برای شما ارسال می‌شود.")
         return True
 
     return False
