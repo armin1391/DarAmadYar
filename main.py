@@ -9,6 +9,7 @@ import requests
 
 import config
 import database
+import sponsorship
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -17,6 +18,7 @@ logger = logging.getLogger("daramadyar")
 BASE_URL = f"{config.BALE_API_BASE}{config.BOT_TOKEN}"
 session = requests.Session()
 BOT_USERNAME = ""
+BOT_ID = 0
 
 GLOBAL_SEND_INTERVAL = float(getattr(config, "GLOBAL_SEND_INTERVAL", 0.12))
 CHAT_SEND_INTERVAL = float(getattr(config, "CHAT_SEND_INTERVAL", 1.1))
@@ -27,6 +29,7 @@ MAIN_KEYBOARD = {
     "keyboard": [
         [{"text": "💰 کیف پول"}, {"text": "💵 کسب درآمد"}],
         [{"text": "💸 برداشت از کیف پول"}],
+        [{"text": "📢 اسپانسر شدن"}],
         [{"text": "📖 راهنما"}],
     ],
     "resize_keyboard": True,
@@ -110,6 +113,24 @@ def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
     api_request("sendMessage", payload=payload)
 
 
+def send_photo(
+    chat_id: int,
+    photo: str,
+    caption: str = "",
+    keyboard: dict | None = None,
+) -> None:
+    _wait_before_send(chat_id)
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "photo": photo,
+    }
+    if caption:
+        payload["caption"] = caption
+    if keyboard is not None:
+        payload["reply_markup"] = keyboard
+    api_request("sendPhoto", payload=payload)
+
+
 def answer_callback(callback_id: str, text: str = "") -> None:
     payload: dict[str, Any] = {"callback_query_id": callback_id}
     if text:
@@ -128,6 +149,16 @@ def show_main_menu(chat_id: int, first_name: str = "") -> None:
         "اگه مشکلی با ربات داشتی کافیه /start کنی ربات رو دوباره"
     )
     send_message(chat_id, welcome, MAIN_KEYBOARD)
+
+
+sponsorship.configure(
+    send_message=send_message,
+    send_photo=send_photo,
+    answer_callback=answer_callback,
+    api_request=api_request,
+    is_admin=is_admin,
+    main_keyboard=MAIN_KEYBOARD,
+)
 
 
 def parse_referrer(start_text: str) -> int | None:
@@ -343,6 +374,17 @@ def handle_callback(callback: dict[str, Any]) -> None:
         return
 
     try:
+        if data == "membership:check":
+            sponsorship.handle_callback(callback, BOT_ID)
+            return
+
+        if user_id is not None and chat_id is not None:
+            if not sponsorship.require_membership(int(user_id), int(chat_id), BOT_ID):
+                answer_callback(callback_id, "ابتدا عضو کانال‌های اسپانسری شوید.")
+                return
+
+        if sponsorship.handle_callback(callback, BOT_ID):
+            return
         if data.startswith("adminwd:") and chat_id is not None and user_id is not None:
             process_withdrawal_admin_callback(callback_id, data, int(user_id), int(chat_id))
         elif data.startswith("withdraw:method:") and chat_id is not None and user_id is not None:
@@ -435,7 +477,8 @@ def handle_user_message(message: dict[str, Any]) -> None:
                 )
             except Exception as exc:
                 logger.warning("ارسال اعلان پاداش دعوت انجام نشد: %s", exc)
-        show_main_menu(chat_id, user.get("first_name", ""))
+        if sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
+            show_main_menu(chat_id, user.get("first_name", ""))
         return
 
     database.register_user(
@@ -443,6 +486,12 @@ def handle_user_message(message: dict[str, Any]) -> None:
         first_name=user.get("first_name", ""),
         username=user.get("username"),
     )
+
+    if not sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
+        return
+
+    if sponsorship.handle_message(message):
+        return
 
     current_state = database.get_user_state(user_id)
     if current_state and current_state["state"] == "withdraw_admin_message":
@@ -538,7 +587,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
 
     if text in ("🛠 پنل مدیریت", "/admin"):
         if is_admin(user_id):
-            send_message(chat_id, "🛠 پنل مدیریت درآمد یار", MAIN_KEYBOARD)
+            sponsorship.show_admin_panel(chat_id, user_id)
         else:
             send_message(chat_id, "⛔️ دسترسی به پنل مدیریت نداری.", MAIN_KEYBOARD)
         return
@@ -552,7 +601,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
 
 
 def run() -> None:
-    global BOT_USERNAME
+    global BOT_USERNAME, BOT_ID
 
     token = str(getattr(config, "BOT_TOKEN", "")).strip()
     if not token or token == "PASTE_YOUR_BALE_BOT_TOKEN_HERE":
@@ -561,6 +610,7 @@ def run() -> None:
     database.init_db()
     me = api_request("getMe").get("result", {})
     BOT_USERNAME = str(me.get("username") or "").lstrip("@")
+    BOT_ID = int(me.get("id") or 0)
     if not BOT_USERNAME:
         raise SystemExit("نام کاربری ربات از بله دریافت نشد؛ لینک دعوت ساخته نمی‌شود.")
 
