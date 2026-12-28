@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Callable
 
 import config
@@ -55,12 +56,6 @@ def _is_admin_user(user_id: int) -> bool:
     return bool(_is_admin and _is_admin(int(user_id)))
 
 
-def _digits(value: str) -> str:
-    return str(value or "").translate(str.maketrans(
-        "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
-    ))
-
-
 def _send(chat_id: int, text: str, keyboard: dict | None = None) -> None:
     if _send_message:
         _send_message(int(chat_id), text, keyboard)
@@ -71,9 +66,11 @@ def _answer(callback: dict, text: str = "") -> None:
         _answer_callback(str(callback.get("id", "")), text)
 
 
-def _test_payment_reference() -> str | None:
-    value = str(getattr(config, "SPONSOR_PAYMENT_CARD", "") or "").strip()
-    return value if value.startswith("TEST-") else None
+def _provider_token() -> str:
+    token = str(getattr(config, "BALE_PAYMENT_PROVIDER_TOKEN", "") or "").strip()
+    if not token or token.startswith(("TEST-", "WALLET-TEST-")):
+        return ""
+    return token
 
 
 def _amount_for(member_count: int) -> int:
@@ -89,34 +86,28 @@ def _notify_admins(order_id: int) -> None:
         return
     username = f"@{order['username']}" if order.get("username") else "ندارد"
     caption = (
-        "🆕 درخواست جدید اسپانسر شدن\n\n"
-        f"یوزرنیم کاربر: {username}\n"
-        f"آیدی عددی کاربر: {order['user_id']}\n"
-        f"کانال: {order['channel_username']}\n"
-        f"تعداد سفارش ممبر: {order['member_count']:,}\n"
-        f"مبلغ اعلام‌شده: {order['amount']:,} تومان\n"
-        f"شماره سفارش: {order_id}\n\n"
-        "⚠️ تصویر رسید به‌تنهایی اثبات واریز نیست؛ قبل از تأیید، مبلغ را در گردش حساب مقصد بررسی کنید.\n"
-        "آیا این اسپانسر را تأیید می‌کنید؟ با تأیید، کانال مستقیماً به جوین اجباری اضافه می‌شود."
+        "🆕 پرداخت موفق سفارش اسپانسری\\n\\n"
+        f"یوزرنیم کاربر: {username}\\n"
+        f"آیدی عددی کاربر: {order['user_id']}\\n"
+        f"کانال: {order['channel_username']}\\n"
+        f"تعداد سفارش ممبر: {order['member_count']:,}\\n"
+        f"مبلغ پرداخت‌شده: {order['amount']:,} تومان\\n"
+        f"شماره سفارش: {order_id}\\n"
+        f"شناسه تراکنش بله: {order.get('payment_charge_id') or 'ثبت نشده'}\\n\\n"
+        "پرداخت توسط بله تأیید شده است. آیا کانال و سفارش را از نظر شرایط تبلیغاتی تأیید می‌کنید؟"
     )
     keyboard = {
         "inline_keyboard": [
             [
-                {"text": "✅ تأیید", "callback_data": f"sponsoradmin:approve:{order_id}"},
-                {"text": "❌ رد", "callback_data": f"sponsoradmin:reject:{order_id}"},
+                {"text": "✅ تأیید سفارش", "callback_data": f"sponsoradmin:approve:{order_id}"},
+                {"text": "❌ رد سفارش", "callback_data": f"sponsoradmin:reject:{order_id}"},
             ],
-            [
-                {"text": "💬 پیام به کاربر", "callback_data": f"sponsoradmin:message:{order_id}"}
-            ],
+            [{"text": "💬 پیام به کاربر", "callback_data": f"sponsoradmin:message:{order_id}"}],
         ]
     }
-    receipt_id = str(order.get("receipt_file_id") or "")
     for admin_id in _admins():
         try:
-            if receipt_id and _send_photo:
-                _send_photo(admin_id, receipt_id, caption, keyboard)
-            else:
-                _send(admin_id, caption, keyboard)
+            _send(admin_id, caption, keyboard)
         except Exception:
             logger.exception("ارسال سفارش اسپانسر %s به ادمین %s ناموفق بود.", order_id, admin_id)
 
@@ -150,15 +141,69 @@ def _review_order(order_id: int, admin_id: int, chat_id: int, approve: bool) -> 
     if approve:
         _send(
             user_id,
-            "✅ تبلیغ اسپانسری شما تأیید شد و کانالتان به جوین اجباری درآمد یار اضافه شد.",
+            "✅ پرداخت شما تأیید و سفارش اسپانسری توسط مدیریت پذیرفته شد. کانال به جوین اجباری درآمد یار اضافه شد.",
         )
         _send(chat_id, f"✅ سفارش اسپانسر شماره {order_id} تأیید و کانال به جوین اجباری اضافه شد.")
     else:
         _send(
             user_id,
-            "❌ درخواست اسپانسری شما توسط مدیریت رد شد. برای پیگیری می‌توانید با پشتیبانی تماس بگیرید.",
+            "❌ سفارش اسپانسری شما توسط مدیریت رد شد. برای پیگیری با پشتیبانی تماس بگیرید.",
         )
         _send(chat_id, f"❌ سفارش اسپانسر شماره {order_id} رد شد.")
+
+
+def _create_invoice(user_id: int, chat_id: int, data_order: dict) -> None:
+    provider_token = _provider_token()
+    if not provider_token:
+        _send(
+            chat_id,
+            "توکن پرداخت کیف‌پول بله تنظیم نشده است. مدیر ربات باید مقدار "
+            "BALE_PAYMENT_PROVIDER_TOKEN را در config.py قرار دهد.",
+        )
+        return
+
+    amount_toman = int(data_order.get("amount", 0))
+    member_count = int(data_order.get("member_count", 0))
+    if amount_toman <= 0 or not 1 <= member_count <= 1000:
+        _send(chat_id, "مبلغ یا تعداد ممبر سفارش معتبر نیست.")
+        return
+
+    # قیمت‌های sendInvoice در واحد ریال هستند؛ قیمت داخلی درآمدیار تومان است.
+    amount_irr = amount_toman * 10
+    invoice_payload = f"sponsor:{user_id}:{uuid.uuid4().hex}"
+    state_data = dict(data_order)
+    state_data.update({
+        "invoice_payload": invoice_payload,
+        "amount_irr": amount_irr,
+    })
+    database.set_user_state(user_id, "sponsor_wait_payment", state_data)
+
+    try:
+        _api_request(
+            "sendInvoice",
+            payload={
+                "chat_id": int(chat_id),
+                "title": "سفارش اسپانسری",
+                "description": f"پرداخت سفارش تبلیغاتی برای {member_count} ممبر",
+                "payload": invoice_payload,
+                "provider_token": provider_token,
+                "currency": "IRR",
+                "prices": [{"label": f"{member_count} ممبر اسپانسری", "amount": amount_irr}],
+            },
+        )
+    except Exception:
+        logger.exception("ساخت فاکتور بله برای کاربر %s ناموفق بود.", user_id)
+        database.set_user_state(user_id, "sponsor_confirm", data_order)
+        _send(chat_id, "ساخت فاکتور پرداخت بله ناموفق بود. کمی بعد دوباره تلاش کنید.")
+        return
+
+    _send(
+        chat_id,
+        "🧾 فاکتور پرداخت بله ارسال شد.\\n"
+        f"تعداد ممبر: {member_count:,}\\n"
+        f"مبلغ: {amount_toman:,} تومان\\n\\n"
+        "پرداخت را از داخل کیف‌پول بله تکمیل کنید. پس از تأیید پرداخت توسط بله، سفارش به‌صورت خودکار برای مدیریت ارسال می‌شود.",
+    )
 
 
 def handle_callback(callback: dict[str, Any]) -> bool:
@@ -176,51 +221,8 @@ def handle_callback(callback: dict[str, Any]) -> bool:
         if not state or state.get("state") != "sponsor_confirm":
             _answer(callback, "سفارش فعالی پیدا نشد.")
             return True
-        test_reference = _test_payment_reference()
-        if not test_reference:
-            _answer(callback, "این نسخه فقط حالت آزمایشی دارد.")
-            _send(
-                chat_id,
-                "برای آزمایش، در config.py فقط یک شناسه ساختگی با پیشوند TEST- قرار دهید. "
-                "پرداخت واقعی در این نسخه فعال نیست و اطلاعات کارت واقعی وارد نکنید.",
-            )
-            return True
-        data_order = dict(state.get("data") or {})
-        amount = int(data_order.get("amount", 0))
-        if amount <= 0:
-            _answer(callback, "مبلغ سفارش معتبر نیست.")
-            return True
-        database.set_user_state(user_id, "sponsor_wait_payment", data_order)
-        _answer(callback, "ادامه آزمایشی")
-        _send(
-            chat_id,
-            "🧪 اطلاعات سفارش آزمایشی\n\n"
-            f"تعداد ممبر: {int(data_order['member_count']):,}\n"
-            f"مبلغ سفارش: {amount:,} تومان\n"
-            f"شناسه پرداخت نمایشی: {test_reference}\n\n"
-            "این مرحله فقط برای آزمایش است و پرداخت واقعی انجام نمی‌شود. "
-            "برای ادامه، پس از آماده‌کردن تصویر رسید ساختگی، دکمه «واریز کردم» را بزنید.",
-            {
-                "inline_keyboard": [
-                    [{"text": "❌ لغو", "callback_data": "sponsor:cancel"},
-                     {"text": "✅ واریز کردم", "callback_data": "sponsor:paid"}]
-                ]
-            },
-        )
-        return True
-
-    if data == "sponsor:paid":
-        state = database.get_user_state(user_id)
-        if not state or state.get("state") != "sponsor_wait_payment":
-            _answer(callback, "سفارش فعالی پیدا نشد.")
-            return True
-        database.set_user_state(user_id, "sponsor_receipt", state.get("data") or {})
-        _answer(callback, "منتظر تصویر رسید آزمایشی هستیم.")
-        _send(
-            chat_id,
-            "لطفاً فقط تصویر رسید ساختگیِ آزمایشی را ارسال کنید.",
-            {"inline_keyboard": [[{"text": "❌ لغو", "callback_data": "sponsor:cancel"}]]},
-        )
+        _answer(callback, "در حال ساخت فاکتور پرداخت...")
+        _create_invoice(user_id, chat_id, dict(state.get("data") or {}))
         return True
 
     if data.startswith("sponsoradmin:"):
@@ -263,6 +265,112 @@ def handle_callback(callback: dict[str, Any]) -> bool:
     return False
 
 
+def handle_pre_checkout_query(query: dict[str, Any]) -> None:
+    query_id = str(query.get("id") or "")
+    user = query.get("from") or {}
+    user_id = user.get("id")
+    payload = str(query.get("invoice_payload") or "")
+    currency = str(query.get("currency") or "")
+    try:
+        total_amount = int(query.get("total_amount", -1))
+    except (TypeError, ValueError):
+        total_amount = -1
+
+    state = database.get_user_state(int(user_id)) if user_id is not None else None
+    data = dict((state or {}).get("data") or {})
+    valid = bool(
+        query_id
+        and state
+        and state.get("state") == "sponsor_wait_payment"
+        and payload
+        and payload == str(data.get("invoice_payload") or "")
+        and currency == "IRR"
+        and total_amount == int(data.get("amount_irr", -2))
+        and int(data.get("amount", 0)) > 0
+    )
+    answer: dict[str, Any] = {
+        "pre_checkout_query_id": query_id,
+        "ok": valid,
+    }
+    if not valid:
+        answer["error_message"] = "اطلاعات سفارش معتبر نیست یا منقضی شده است. دوباره سفارش ثبت کنید."
+    try:
+        _api_request("answerPreCheckoutQuery", payload=answer)
+    except Exception:
+        logger.exception("پاسخ به پیش‌پرداخت بله ناموفق بود؛ user=%s", user_id)
+
+
+def handle_successful_payment(message: dict[str, Any]) -> bool:
+    payment = message.get("successful_payment") or {}
+    user = message.get("from") or {}
+    chat = message.get("chat") or {}
+    if not payment:
+        return False
+    if user.get("id") is None or chat.get("id") is None:
+        return True
+
+    user_id = int(user["id"])
+    chat_id = int(chat["id"])
+    payload = str(payment.get("invoice_payload") or "")
+    charge_id = str(payment.get("provider_payment_charge_id") or "")
+    currency = str(payment.get("currency") or "")
+    try:
+        total_amount = int(payment.get("total_amount", -1))
+    except (TypeError, ValueError):
+        total_amount = -1
+
+    # رویداد تکراری پس از ثبت موفق، نباید سفارش یا کانال تکراری بسازد.
+    existing = database.get_sponsor_order_by_payment_charge_id(charge_id) if charge_id else None
+    if existing:
+        if int(existing["user_id"]) == user_id:
+            _send(chat_id, f"✅ این پرداخت قبلاً ثبت شده است. شماره سفارش: {existing['id']}")
+        return True
+
+    state = database.get_user_state(user_id)
+    data = dict((state or {}).get("data") or {})
+    if (
+        not charge_id
+        or not state
+        or state.get("state") != "sponsor_wait_payment"
+        or payload != str(data.get("invoice_payload") or "")
+        or currency != "IRR"
+        or total_amount != int(data.get("amount_irr", -2))
+    ):
+        logger.error("پرداخت موفق با اطلاعات نامعتبر دریافت شد؛ user=%s", user_id)
+        _send(chat_id, "پرداخت دریافت شد، اما تطبیق سفارش خودکار انجام نشد. لطفاً با پشتیبانی تماس بگیرید و شناسه تراکنش را نگه دارید.")
+        return True
+
+    try:
+        result = database.create_paid_sponsor_order(
+            user_id=user_id,
+            username=str(user.get("username") or "") or None,
+            channel_username=str(data["channel_username"]),
+            channel_id=int(data["channel_id"]),
+            channel_title=str(data.get("channel_title") or data["channel_username"]),
+            member_count=int(data["member_count"]),
+            amount=int(data["amount"]),
+            payment_charge_id=charge_id,
+        )
+    except Exception:
+        logger.exception("ثبت سفارش پرداخت‌شده ناموفق بود؛ user=%s", user_id)
+        _send(chat_id, "پرداخت شما از بله دریافت شد، اما ثبت سفارش با خطا روبه‌رو شد. شناسه تراکنش را نگه دارید و با پشتیبانی تماس بگیرید.")
+        return True
+
+    database.clear_user_state(user_id)
+    order_id = int(result["order_id"])
+    if result["created"]:
+        _notify_admins(order_id)
+        _send(
+            chat_id,
+            "✅ پرداخت شما با موفقیت توسط بله تأیید شد و سفارش برای بررسی مدیریت ارسال شد.\\n"
+            f"شماره سفارش: {order_id}\\n"
+            f"مبلغ: {int(data['amount']):,} تومان",
+        )
+    else:
+        _send(chat_id, f"✅ این پرداخت قبلاً ثبت شده است. شماره سفارش: {order_id}")
+    return True
+
+
 def handle_message(message: dict[str, Any]) -> bool:
     user = message.get("from") or {}
     chat = message.get("chat") or {}
@@ -289,7 +397,7 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         _send(
             int(order["user_id"]),
-            "💬 پیام مدیریت درآمد یار درباره درخواست اسپانسری شما:\n\n" + text,
+            "💬 پیام مدیریت درآمد یار درباره درخواست اسپانسری شما:\\n\\n" + text,
         )
         _send(chat_id, "✅ پیام شما برای کاربر ارسال شد.")
         return True
@@ -298,10 +406,12 @@ def handle_message(message: dict[str, Any]) -> bool:
         return False
 
     current = str(state.get("state") or "")
-    details = dict(state.get("data") or {})
+    details = dict(state.get("data") or "")
 
     if current == "sponsor_count":
-        normalized = _digits(text).replace(",", "").replace("٬", "").replace(" ", "")
+        normalized = text.translate(str.maketrans(
+            "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+        )).replace(",", "").replace("٬", "").replace(" ", "")
         try:
             count = int(normalized)
         except ValueError:
@@ -320,65 +430,28 @@ def handle_message(message: dict[str, Any]) -> bool:
         database.set_user_state(user_id, "sponsor_confirm", details)
         _send(
             chat_id,
-            "📋 پیش‌نمایش سفارش اسپانسری\n\n"
-            f"تعداد ممبر: {count:,}\n"
-            f"مبلغ قابل پرداخت: {amount:,} تومان\n\n"
+            "📋 پیش‌نمایش سفارش اسپانسری\\n\\n"
+            f"تعداد ممبر: {count:,}\\n"
+            f"مبلغ قابل پرداخت: {amount:,} تومان\\n\\n"
             "آیا با اسپانسر شدن با این مبلغ موافق هستید؟",
             {
                 "inline_keyboard": [
                     [
                         {"text": "❌ خیر", "callback_data": "sponsor:cancel"},
-                        {"text": "✅ بله", "callback_data": "sponsor:confirm"},
+                        {"text": "✅ پرداخت با کیف‌پول بله", "callback_data": "sponsor:confirm"},
                     ]
                 ]
             },
         )
         return True
 
-    if current == "sponsor_receipt":
-        photos = message.get("photo") or []
-        if not photos:
-            _send(chat_id, "لطفاً فقط تصویر رسید آزمایشی را به‌صورت عکس ارسال کنید.")
-            return True
-        photo_id = str((photos[-1] or {}).get("file_id") or "")
-        if not photo_id:
-            _send(chat_id, "دریافت تصویر ناموفق بود؛ لطفاً دوباره ارسال کنید.")
-            return True
-
-        test_reference = _test_payment_reference()
-        if not test_reference:
-            database.clear_user_state(user_id)
-            _send(chat_id, "حالت آزمایشی فعال نیست؛ شناسه TEST- در config.py تنظیم نشده است.")
-            return True
-
-        try:
-            order_id = database.create_sponsor_order(
-                user_id=user_id,
-                username=str(user.get("username") or "") or None,
-                channel_username=str(details["channel_username"]),
-                channel_id=int(details["channel_id"]),
-                channel_title=str(details.get("channel_title") or details["channel_username"]),
-                member_count=int(details["member_count"]),
-                amount=int(details["amount"]),
-                receipt_file_id=photo_id,
-            )
-        except Exception:
-            logger.exception("ثبت سفارش اسپانسر ناموفق بود؛ user=%s", user_id)
-            _send(chat_id, "ثبت سفارش ناموفق بود. لطفاً کمی بعد دوباره تلاش کنید.")
-            return True
-
-        database.clear_user_state(user_id)
-        _notify_admins(order_id)
-        _send(
-            chat_id,
-            "✅ تصویر آزمایشی دریافت و درخواست شما برای مدیریت ارسال شد.\n"
-            f"شماره سفارش: {order_id}\n"
-            "پس از بررسی مدیریت، نتیجه از طریق ربات اطلاع داده می‌شود.",
-        )
+    if current in ("sponsor_confirm", "sponsor_wait_payment"):
+        _send(chat_id, "برای ادامه از دکمه فاکتور پرداخت بله استفاده کنید.")
         return True
 
-    if current in ("sponsor_confirm", "sponsor_wait_payment"):
-        _send(chat_id, "برای ادامه از دکمه‌های پیام قبلی استفاده کنید.")
+    if current == "sponsor_receipt":
+        database.clear_user_state(user_id)
+        _send(chat_id, "روش پرداخت رسیدی دیگر فعال نیست. لطفاً سفارش اسپانسری را دوباره ثبت کنید.")
         return True
 
     return False
