@@ -33,9 +33,9 @@ REFERRAL_MONITOR_INTERVAL = 5.0
 
 MAIN_KEYBOARD = {
     "keyboard": [
-        [{"text": "🟢 کسب درآمد"}, {"text": "💰 کیف پول"}],
+        [{"text": "📖 راهنما"}, {"text": "🟢 کسب درآمد"}],
         [{"text": "🔵 اسپانسر شدن"}],
-        [{"text": "💸 برداشت از کیف پول"}, {"text": "📖 راهنما"}],
+        [{"text": "💰 کیف پول"}, {"text": "💸 برداشت از کیف پول"}],
     ],
     "resize_keyboard": True,
 }
