@@ -210,7 +210,7 @@ def _send_sponsor_order_to_admins(order_id: int, photo_id: str) -> None:
                 pass
 
 
-def _handle_sponsor_admin_callback(data: str, admin_id: int, chat_id: int) -> bool:
+def _handle_sponsor_admin_callback(data: str, admin_id: int, chat_id: int, bot_id: int) -> bool:
     if not data.startswith("sponsoradmin:"):
         return False
     if not _is_admin(admin_id):
@@ -222,6 +222,18 @@ def _handle_sponsor_admin_callback(data: str, admin_id: int, chat_id: int) -> bo
         return True
     order_id = int(parts[2])
     approve = parts[1] == "approve"
+    if approve:
+        order = database.get_sponsor_order(order_id)
+        if not order:
+            _send_message(chat_id, "سفارش پیدا نشد.")
+            return True
+        try:
+            if not _bot_is_admin(_api_request, int(order["channel_id"]), bot_id):
+                _send_message(chat_id, "ربات دیگر در کانال ادمین نیست؛ سفارش تأیید نشد تا جوین اجباری خراب نشود.")
+                return True
+        except Exception:
+            _send_message(chat_id, "بررسی دسترسی ربات در کانال ناموفق بود؛ فعلاً سفارش تأیید نشد.")
+            return True
     result = database.review_sponsor_order(order_id, admin_id, approve)
     if not result.get("ok"):
         _send_message(chat_id, "این درخواست قبلاً بررسی شده یا وجود ندارد.")
@@ -281,7 +293,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             show_required_channels(chat_id, user_id)
             return True
 
-    if _handle_sponsor_admin_callback(data, user_id, chat_id):
+    if _handle_sponsor_admin_callback(data, user_id, chat_id, bot_id):
         _answer_callback(str(callback.get("id", "")), "عملیات انجام شد.")
         return True
 
@@ -323,17 +335,17 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
                 _send_message(chat_id, "سفارش فعالی پیدا نشد.")
                 return True
             card = str(getattr(config, "SPONSOR_PAYMENT_CARD", "")).strip()
-            if not card or card == "SET_TEST_CARD_NUMBER":
-                _send_message(chat_id, "شماره کارت پرداخت در config.py تنظیم نشده است. با پشتیبانی تماس بگیرید.")
+            if not card.startswith("TEST-"):
+                _send_message(chat_id, "این نسخه فقط حالت آزمایشی دارد. در config.py یک شناسه ساختگی با TEST- تنظیم کنید؛ اطلاعات کارت بانکی واقعی وارد نکنید.")
                 return True
             amount = int(state["data"]["amount"])
             database.set_user_state(user_id, "sponsor_wait_payment", state["data"])
             _send_message(
                 chat_id,
-                "💳 اطلاعات پرداخت سفارش\n\n"
-                f"مبلغ: {amount:,} تومان\n"
-                f"شماره کارت: {card}\n\n"
-                "پس از پرداخت، از رسید خود عکس بگیرید و دکمه «پرداخت کردم» را بزنید.",
+                "🧪 اطلاعات پرداخت آزمایشی سفارش\n\n"
+                f"مبلغ نمایشی: {amount:,} تومان\n"
+                f"شناسه پرداخت آزمایشی: {card}\n\n"
+                "این نسخه پرداخت واقعی انجام نمی‌دهد. برای ادامه آزمایش، دکمه «پرداخت کردم» را بزنید و تصویر رسید ساختگی را ارسال کنید.",
                 {
                     "inline_keyboard": [
                         [{"text": "✅ پرداخت کردم", "callback_data": "sponsor:paid"}],
@@ -454,6 +466,9 @@ def handle_message(message: dict[str, Any]) -> bool:
         photo_id = str(photos[-1].get("file_id") or "")
         if not photo_id:
             _send_message(chat_id, "دریافت عکس ناموفق بود؛ دوباره ارسال کن.")
+            return True
+        if not getattr(config, "ADMIN_IDS", []):
+            _send_message(chat_id, "شناسه ادمین‌ها در config.py تنظیم نشده است؛ فعلاً امکان ارسال سفارش برای بررسی وجود ندارد.")
             return True
         data = state["data"]
         order_id = database.create_sponsor_order(
