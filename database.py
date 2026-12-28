@@ -66,6 +66,37 @@ def init_db() -> None:
                 data_json TEXT NOT NULL DEFAULT '{}',
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+
+
+            CREATE TABLE IF NOT EXISTS sponsor_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                channel_username TEXT NOT NULL,
+                channel_id INTEGER NOT NULL,
+                channel_title TEXT NOT NULL DEFAULT '',
+                member_count INTEGER NOT NULL CHECK(member_count BETWEEN 1 AND 1000),
+                amount INTEGER NOT NULL CHECK(amount >= 0),
+                receipt_file_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reviewed_by INTEGER,
+                reviewed_at TEXT,
+                FOREIGN KEY(user_id) REFERENCES users(user_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sponsor_orders_user
+            ON sponsor_orders(user_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS required_channels (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                chat_id INTEGER NOT NULL UNIQUE,
+                title TEXT NOT NULL DEFAULT '',
+                source_order_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
             """
         )
 
@@ -296,3 +327,124 @@ def review_withdrawal_request(request_id: int, admin_id: int, approve: bool) -> 
                 (user_id, amount, f"بازگشت مبلغ درخواست برداشت شماره {request_id}"),
             )
         return {"ok": True, "status": new_status, "user_id": user_id, "amount": amount}
+
+
+# ============================================================
+# مدیریت سفارش‌های اسپانسر و جوین اجباری
+# ============================================================
+
+def create_sponsor_order(
+    user_id: int,
+    username: str | None,
+    channel_username: str,
+    channel_id: int,
+    channel_title: str,
+    member_count: int,
+    amount: int,
+    receipt_file_id: str,
+) -> int:
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            INSERT INTO sponsor_orders
+                (user_id, username, channel_username, channel_id,
+                 channel_title, member_count, amount, receipt_file_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                int(user_id), username, str(channel_username), int(channel_id),
+                str(channel_title), int(member_count), int(amount), str(receipt_file_id),
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def get_sponsor_order(order_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT so.*, u.first_name
+            FROM sponsor_orders so
+            JOIN users u ON u.user_id = so.user_id
+            WHERE so.id = ?
+            """,
+            (int(order_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def review_sponsor_order(order_id: int, admin_id: int, approve: bool) -> dict:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM sponsor_orders WHERE id = ?",
+            (int(order_id),),
+        ).fetchone()
+        if not row:
+            return {"ok": False, "reason": "not_found"}
+        if row["status"] != "pending":
+            return {"ok": False, "reason": "already_reviewed"}
+
+        new_status = "approved" if approve else "rejected"
+        cur = conn.execute(
+            """
+            UPDATE sponsor_orders
+            SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'pending'
+            """,
+            (new_status, int(admin_id), int(order_id)),
+        )
+        if cur.rowcount != 1:
+            return {"ok": False, "reason": "already_reviewed"}
+
+        if approve:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO required_channels
+                    (username, chat_id, title, source_order_id)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    row["channel_username"], int(row["channel_id"]),
+                    row["channel_title"], int(order_id),
+                ),
+            )
+
+        return {
+            "ok": True,
+            "status": new_status,
+            "user_id": int(row["user_id"]),
+            "channel_username": row["channel_username"],
+        }
+
+
+def add_required_channel(username: str, chat_id: int, title: str = "") -> int:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO required_channels (username, chat_id, title)
+            VALUES (?, ?, ?)
+            """,
+            (str(username), int(chat_id), str(title)),
+        )
+        row = conn.execute(
+            "SELECT id FROM required_channels WHERE username = ?",
+            (str(username),),
+        ).fetchone()
+        return int(row["id"])
+
+
+def get_required_channels() -> list[dict]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM required_channels ORDER BY id ASC"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def remove_required_channel(channel_id: int) -> bool:
+    with connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM required_channels WHERE id = ?",
+            (int(channel_id),),
+        )
+        return cur.rowcount > 0
