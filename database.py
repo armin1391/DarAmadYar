@@ -42,6 +42,30 @@ def init_db() -> None:
 
             CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user
             ON wallet_transactions(user_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS withdrawal_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                method TEXT NOT NULL,
+                card_number TEXT NOT NULL DEFAULT '',
+                cardholder TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                reviewed_by INTEGER,
+                reviewed_at TEXT,
+                FOREIGN KEY(user_id) REFERENCES users(user_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_requests_user
+            ON withdrawal_requests(user_id, id DESC);
+
+            CREATE TABLE IF NOT EXISTS user_states (
+                user_id INTEGER PRIMARY KEY,
+                state TEXT NOT NULL,
+                data_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
             """
         )
 
@@ -142,3 +166,133 @@ def get_user_count() -> int:
     with connect() as conn:
         row = conn.execute("SELECT COUNT(*) AS total FROM users").fetchone()
         return int(row["total"])
+
+
+
+def set_user_state(user_id: int, state: str, data: dict | None = None) -> None:
+    import json
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO user_states (user_id, state, data_json, updated_at)
+            VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id) DO UPDATE SET
+                state = excluded.state,
+                data_json = excluded.data_json,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (int(user_id), str(state), json.dumps(data or {}, ensure_ascii=False)),
+        )
+
+
+def get_user_state(user_id: int) -> dict | None:
+    import json
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT state, data_json FROM user_states WHERE user_id = ?",
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row["data_json"] or "{}")
+        except (TypeError, ValueError):
+            data = {}
+        return {"state": row["state"], "data": data}
+
+
+def clear_user_state(user_id: int) -> None:
+    with connect() as conn:
+        conn.execute("DELETE FROM user_states WHERE user_id = ?", (int(user_id),))
+
+
+def create_withdrawal_request(
+    user_id: int,
+    amount: int,
+    method: str,
+    card_number: str = "",
+    cardholder: str = "",
+) -> int:
+    user_id, amount = int(user_id), int(amount)
+    if amount <= 0:
+        raise ValueError("مبلغ برداشت باید بیشتر از صفر باشد.")
+    if method not in ("gift", "card"):
+        raise ValueError("روش برداشت نامعتبر است.")
+    with connect() as conn:
+        user = conn.execute(
+            "SELECT wallet_balance FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if not user or int(user["wallet_balance"]) < amount:
+            raise ValueError("موجودی کیف پول برای این برداشت کافی نیست.")
+        conn.execute(
+            "UPDATE users SET wallet_balance = wallet_balance - ? WHERE user_id = ?",
+            (amount, user_id),
+        )
+        cur = conn.execute(
+            """
+            INSERT INTO withdrawal_requests
+                (user_id, amount, method, card_number, cardholder)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, amount, method, card_number if method == "card" else "",
+             cardholder if method == "card" else ""),
+        )
+        conn.execute(
+            """
+            INSERT INTO wallet_transactions
+                (user_id, amount, transaction_type, description)
+            VALUES (?, ?, 'withdrawal_request', ?)
+            """,
+            (user_id, -amount, f"درخواست برداشت شماره {cur.lastrowid}"),
+        )
+        return int(cur.lastrowid)
+
+
+def get_withdrawal_request(request_id: int) -> dict | None:
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT wr.*, u.first_name, u.username
+            FROM withdrawal_requests wr
+            JOIN users u ON u.user_id = wr.user_id
+            WHERE wr.id = ?
+            """,
+            (int(request_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def review_withdrawal_request(request_id: int, admin_id: int, approve: bool) -> dict:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM withdrawal_requests WHERE id = ?",
+            (int(request_id),),
+        ).fetchone()
+        if not row:
+            return {"ok": False, "reason": "not_found"}
+        if row["status"] != "pending":
+            return {"ok": False, "reason": "already_reviewed", "status": row["status"]}
+        user_id, amount = int(row["user_id"]), int(row["amount"])
+        new_status = "approved" if approve else "rejected"
+        conn.execute(
+            """
+            UPDATE withdrawal_requests
+            SET status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'pending'
+            """,
+            (new_status, int(admin_id), int(request_id)),
+        )
+        if not approve:
+            conn.execute(
+                "UPDATE users SET wallet_balance = wallet_balance + ? WHERE user_id = ?",
+                (amount, user_id),
+            )
+            conn.execute(
+                """
+                INSERT INTO wallet_transactions
+                    (user_id, amount, transaction_type, description)
+                VALUES (?, ?, 'withdrawal_refund', ?)
+                """,
+                (user_id, amount, f"بازگشت مبلغ درخواست برداشت شماره {request_id}"),
+            )
+        return {"ok": True, "status": new_status, "user_id": user_id, "amount": amount}
