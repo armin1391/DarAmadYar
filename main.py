@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime
 from typing import Any
 
 import requests
@@ -25,6 +26,7 @@ _last_chat_send: dict[int, float] = {}
 MAIN_KEYBOARD = {
     "keyboard": [
         [{"text": "💰 کیف پول"}, {"text": "💵 کسب درآمد"}],
+        [{"text": "💸 برداشت از کیف پول"}],
         [{"text": "📖 راهنما"}],
     ],
     "resize_keyboard": True,
@@ -217,6 +219,117 @@ def show_reward_rules(chat_id: int) -> None:
     send_message(chat_id, rules, rules_keyboard())
 
 
+def persian_digits(value: str) -> str:
+    return str(value).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+def withdrawal_choice_keyboard() -> dict:
+    return {"inline_keyboard": [[
+        {"text": "🎁 پاکت هدیه", "callback_data": "withdraw:method:gift"},
+        {"text": "💳 کارت", "callback_data": "withdraw:method:card"},
+    ]]}
+
+
+def withdrawal_confirm_keyboard() -> dict:
+    return {"inline_keyboard": [[
+        {"text": "✅ تأیید", "callback_data": "withdraw:confirm"},
+        {"text": "❌ خیر", "callback_data": "withdraw:cancel"},
+    ]]}
+
+
+def admin_withdrawal_keyboard(request_id: int) -> dict:
+    return {"inline_keyboard": [
+        [{"text": "💬 پیام به کاربر", "callback_data": f"adminwd:message:{request_id}"}],
+        [
+            {"text": "✅ تأیید", "callback_data": f"adminwd:approve:{request_id}"},
+            {"text": "❌ رد", "callback_data": f"adminwd:reject:{request_id}"},
+        ],
+    ]}
+
+
+def begin_withdrawal(chat_id: int, user_id: int) -> None:
+    balance = database.get_wallet_balance(user_id)
+    if balance <= 0:
+        send_message(chat_id, "موجودی کیف پول شما برای برداشت کافی نیست.", MAIN_KEYBOARD)
+        return
+    send_message(chat_id, "روش برداشت خود را انتخاب کنید:", withdrawal_choice_keyboard())
+
+
+def ask_withdrawal_confirmation(chat_id: int, user_id: int, data: dict) -> None:
+    amount = int(data["amount"])
+    database.set_user_state(user_id, "withdraw_confirm", data)
+    send_message(
+        chat_id,
+        f"آیا مطمئنی می‌خواهی مبلغ {amount:,} تومان از کیف پول خود برداشت کنی؟",
+        withdrawal_confirm_keyboard(),
+    )
+
+
+def notify_admins_withdrawal(request_id: int) -> None:
+    request = database.get_withdrawal_request(request_id)
+    if not request:
+        return
+    username = f"@{request['username']}" if request.get("username") else "ندارد"
+    now = datetime.now().astimezone()
+    date_text = persian_digits(now.strftime("%Y/%m/%d"))
+    time_text = persian_digits(now.strftime("%H:%M"))
+    method_text = "پاکت هدیه" if request["method"] == "gift" else "کارت (اطلاعات آزمایشی)"
+    message = (
+        "🆕 درخواست جدید پرداخت\n"
+        f"آیدی درخواست‌دهنده: {username}\n"
+        f"آیدی عددی درخواست‌دهنده: {request['user_id']}\n"
+        f"مبلغ برداشت: {int(request['amount']):,} تومان\n"
+        f"روش برداشت: {method_text}\n"
+        f"تاریخ برداشت: {date_text}\n"
+        f"ساعت برداشت: {time_text}"
+    )
+    if request["method"] == "card":
+        message += (
+            f"\nشماره کارت آزمایشی: {request['card_number']}"
+            f"\nنام صاحب کارت: {request['cardholder']}"
+        )
+    message += "\n\nاین درخواست را تأیید می‌کنی؟"
+    for admin_id in getattr(config, "ADMIN_IDS", []):
+        try:
+            send_message(int(admin_id), message, admin_withdrawal_keyboard(request_id))
+        except Exception as exc:
+            logger.warning("ارسال درخواست برداشت به ادمین %s ناموفق بود: %s", admin_id, exc)
+
+
+def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int, chat_id: int) -> None:
+    parts = data.split(":")
+    if len(parts) != 3:
+        answer_callback(callback_id, "درخواست نامعتبر است.")
+        return
+    action, request_id = parts[1], int(parts[2])
+    if not is_admin(admin_id):
+        answer_callback(callback_id, "شما دسترسی مدیریت ندارید.")
+        return
+    request = database.get_withdrawal_request(request_id)
+    if not request:
+        answer_callback(callback_id, "درخواست پیدا نشد.")
+        return
+    if action == "message":
+        database.set_user_state(admin_id, "withdraw_admin_message", {"request_id": request_id})
+        answer_callback(callback_id)
+        send_message(chat_id, f"پیام خود برای کاربر {request['user_id']} را ارسال کنید:")
+        return
+    if action not in ("approve", "reject"):
+        answer_callback(callback_id, "عملیات نامعتبر است.")
+        return
+    result = database.review_withdrawal_request(request_id, admin_id, action == "approve")
+    if not result.get("ok"):
+        answer_callback(callback_id, "این درخواست قبلاً بررسی شده یا وجود ندارد.")
+        return
+    answer_callback(callback_id, "درخواست ثبت شد.")
+    if action == "approve":
+        send_message(result["user_id"], f"✅ درخواست برداشت شما به مبلغ {result['amount']:,} تومان توسط تیم مدیریتی تأیید شد.")
+        send_message(chat_id, f"✅ درخواست شماره {request_id} تأیید شد.")
+    else:
+        send_message(result["user_id"], f"❌ درخواست برداشت شما رد شد و مبلغ {result['amount']:,} تومان به کیف پول شما برگشت.")
+        send_message(chat_id, f"❌ درخواست شماره {request_id} رد شد و مبلغ به کیف پول کاربر برگشت.")
+
+
 def handle_callback(callback: dict[str, Any]) -> None:
     callback_id = str(callback.get("id", ""))
     data = str(callback.get("data", ""))
@@ -230,7 +343,50 @@ def handle_callback(callback: dict[str, Any]) -> None:
         return
 
     try:
-        if data == "earning:rules" and chat_id is not None:
+        if data.startswith("adminwd:") and chat_id is not None and user_id is not None:
+            process_withdrawal_admin_callback(callback_id, data, int(user_id), int(chat_id))
+        elif data.startswith("withdraw:method:") and chat_id is not None and user_id is not None:
+            method = data.rsplit(":", 1)[-1]
+            if method not in ("gift", "card"):
+                answer_callback(callback_id, "روش برداشت نامعتبر است.")
+                return
+            balance = database.get_wallet_balance(int(user_id))
+            database.set_user_state(int(user_id), "withdraw_amount", {"method": method})
+            answer_callback(callback_id)
+            method_name = "پاکت هدیه" if method == "gift" else "کارت"
+            send_message(
+                int(chat_id),
+                f"روش انتخابی: {method_name}\nمبلغ کیف پول شما: {balance:,} تومان\nچقدر از موجودی کیف پول خود را می‌خواهید برداشت کنید؟ مبلغ را به تومان وارد کنید.",
+            )
+        elif data == "withdraw:confirm" and chat_id is not None and user_id is not None:
+            state = database.get_user_state(int(user_id))
+            if not state or state["state"] != "withdraw_confirm":
+                answer_callback(callback_id, "درخواست فعالی پیدا نشد.")
+                return
+            details = state["data"]
+            try:
+                request_id = database.create_withdrawal_request(
+                    int(user_id), int(details["amount"]), str(details["method"]),
+                    str(details.get("card_number", "")), str(details.get("cardholder", "")),
+                )
+            except (ValueError, KeyError) as exc:
+                database.clear_user_state(int(user_id))
+                answer_callback(callback_id, str(exc))
+                send_message(int(chat_id), str(exc), MAIN_KEYBOARD)
+                return
+            database.clear_user_state(int(user_id))
+            answer_callback(callback_id, "درخواست برداشت ثبت شد.")
+            amount = int(details["amount"])
+            send_message(
+                int(chat_id),
+                f"مبلغ {amount:,} تومان از کیف پول شما کم شد.\n- {amount:,} تومان\n\nلطفاً منتظر باشید تا تیم مدیریتی درخواست شما را بررسی و پرداخت را انجام دهد.",
+                MAIN_KEYBOARD,
+            )
+            notify_admins_withdrawal(request_id)
+        elif data == "withdraw:cancel" and user_id is not None:
+            database.clear_user_state(int(user_id))
+            answer_callback(callback_id, "درخواست لغو شد.")
+        elif data == "earning:rules" and chat_id is not None:
             answer_callback(callback_id)
             show_reward_rules(int(chat_id))
         elif data == "earning:home" and chat_id is not None:
@@ -287,6 +443,72 @@ def handle_user_message(message: dict[str, Any]) -> None:
         first_name=user.get("first_name", ""),
         username=user.get("username"),
     )
+
+    current_state = database.get_user_state(user_id)
+    if current_state and current_state["state"] == "withdraw_admin_message":
+        if not is_admin(user_id):
+            database.clear_user_state(user_id)
+            send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
+            return
+        request = database.get_withdrawal_request(int(current_state["data"].get("request_id", 0)))
+        database.clear_user_state(user_id)
+        if not request:
+            send_message(chat_id, "درخواست برداشت پیدا نشد.")
+            return
+        send_message(
+            int(request["user_id"]),
+            "💬 پیام از تیم مدیریتی:\\n" + text,
+            MAIN_KEYBOARD,
+        )
+        send_message(chat_id, "✅ پیام شما برای کاربر ارسال شد.")
+        return
+
+    if current_state and current_state["state"] == "withdraw_amount":
+        normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")).replace(",", "").replace("٬", "").strip()
+        try:
+            amount = int(normalized)
+        except ValueError:
+            send_message(chat_id, "لطفاً مبلغ را فقط به‌صورت عدد وارد کن.")
+            return
+        if amount <= 0:
+            send_message(chat_id, "مبلغ باید بیشتر از صفر باشد.")
+            return
+        balance = database.get_wallet_balance(user_id)
+        if amount > balance:
+            send_message(chat_id, f"موجودی شما کافی نیست. موجودی فعلی: {balance:,} تومان")
+            return
+        details = {"method": current_state["data"].get("method", "gift"), "amount": amount}
+        if details["method"] == "card":
+            database.set_user_state(user_id, "withdraw_card", details)
+            send_message(
+                chat_id,
+                "اطلاعات کارت آزمایشی و نام صاحب آن را ارسال کنید.\n"
+                "فقط اطلاعات ساختگی و غیرواقعی وارد کنید؛ شماره کارت بانکی واقعی ارسال نکنید.\n"
+                "نمونه:\\nTEST-12345\\nنام آزمایشی",
+            )
+        else:
+            ask_withdrawal_confirmation(chat_id, user_id, details)
+        return
+
+    if current_state and current_state["state"] == "withdraw_card":
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if len(lines) >= 2:
+            card_number, cardholder = lines[0], " ".join(lines[1:])
+        else:
+            pieces = text.split()
+            if len(pieces) < 2:
+                send_message(chat_id, "لطفاً شناسه کارت آزمایشی و نام صاحب آن را در دو خط یا با فاصله ارسال کن.")
+                return
+            card_number, cardholder = pieces[0], " ".join(pieces[1:])
+        details = dict(current_state["data"])
+        details["card_number"] = card_number
+        details["cardholder"] = cardholder
+        ask_withdrawal_confirmation(chat_id, user_id, details)
+        return
+
+    if text == "💸 برداشت از کیف پول":
+        begin_withdrawal(chat_id, user_id)
+        return
 
     if text == "💰 کیف پول":
         balance = database.get_wallet_balance(user_id)
