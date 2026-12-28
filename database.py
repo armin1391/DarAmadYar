@@ -423,6 +423,24 @@ def finalize_expired_referrals() -> int:
         )
         return int(cur.rowcount)
 
+def get_referrals_to_monitor(after_user_id: int = 0, limit: int = 20) -> list[dict]:
+    """برگرداندن دسته‌ای از پاداش‌های فعال برای بررسی پس‌زمینه‌ای عضویت."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT invited_user_id, referrer_id, reward_amount, monitor_until
+            FROM referral_rewards
+            WHERE status = 'credited'
+              AND monitor_until IS NOT NULL
+              AND datetime(monitor_until) > datetime('now')
+              AND invited_user_id > ?
+            ORDER BY invited_user_id ASC
+            LIMIT ?
+            """,
+            (int(after_user_id), max(1, min(int(limit), 100))),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
 def get_wallet_balance(user_id: int) -> int:
     with connect() as conn:
         row = conn.execute(
