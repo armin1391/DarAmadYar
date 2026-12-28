@@ -60,38 +60,59 @@ def _bot_is_admin(api_request: Callable, chat_id: int, bot_id: int) -> bool:
 
 
 def _member_of_all(api_request: Callable, user_id: int) -> bool:
-    """Check every required channel on each incoming message/callback."""
+    """Check every required channel, rejecting invalid user IDs before API calls."""
+    try:
+        user_id = int(user_id)
+    except (TypeError, ValueError):
+        logger.warning("بررسی جوین اجباری با شناسه کاربر نامعتبر انجام نشد: %r", user_id)
+        return False
+
+    if user_id <= 0:
+        logger.warning("بررسی جوین اجباری با شناسه کاربر نامعتبر انجام نشد: %s", user_id)
+        return False
+
     channels = database.get_required_channels()
     for channel in channels:
         channel_name = str(channel.get("username") or channel.get("chat_id") or "کانال")
-        try:
-            channel_id = channel.get("chat_id") or channel.get("username")
-            response = api_request(
-                "getChatMember",
-                params={
-                    "chat_id": channel_id,
-                    "user_id": int(user_id),
-                },
-            )
-            member = (response or {}).get("result") or {}
-            status = str(member.get("status") or "").strip().lower()
-            is_member = member.get("is_member") is True
+        numeric_id = channel.get("chat_id")
+        username = str(channel.get("username") or "").strip()
+        chat_refs = []
+        for candidate in (numeric_id, username):
+            if candidate not in (None, "") and candidate not in chat_refs:
+                chat_refs.append(candidate)
 
-            if status in ("member", "administrator", "creator", "admin", "owner"):
-                continue
-            if status == "restricted" and is_member:
-                continue
-            logger.info(
-                "جوین اجباری: کاربر %s عضو کانال %s نیست؛ status=%s",
-                user_id, channel_name, status or "نامشخص",
+        member = None
+        last_error = None
+        for chat_ref in chat_refs:
+            try:
+                response = api_request(
+                    "getChatMember",
+                    params={"chat_id": chat_ref, "user_id": user_id},
+                )
+                member = (response or {}).get("result") or {}
+                break
+            except Exception as exc:
+                last_error = exc
+
+        if member is None:
+            logger.error(
+                "بررسی عضویت کاربر %s در کانال %s با آیدی عددی و یوزرنیم ناموفق بود: %s",
+                user_id, channel_name, last_error,
             )
             return False
-        except Exception:
-            logger.exception(
-                "بررسی عضویت کاربر %s در کانال %s ناموفق بود.",
-                user_id, channel_name,
-            )
-            return False
+
+        status = str(member.get("status") or "").strip().lower()
+        is_member = member.get("is_member") is True
+
+        if status in ("member", "administrator", "creator", "admin", "owner"):
+            continue
+        if status == "restricted" and is_member:
+            continue
+        logger.info(
+            "جوین اجباری: کاربر %s عضو کانال %s نیست؛ status=%s",
+            user_id, channel_name, status or "نامشخص",
+        )
+        return False
     return True
 
 
@@ -158,6 +179,20 @@ def _keyboard_for_user(user_id: int) -> dict:
 
 
 def require_membership(user_id: int, chat_id: int, bot_id: int) -> bool:
+    try:
+        user_id = int(user_id)
+        chat_id = int(chat_id)
+    except (TypeError, ValueError):
+        logger.warning("درخواست بررسی جوین اجباری دارای شناسه نامعتبر بود.")
+        return False
+
+    if user_id <= 0 or chat_id <= 0:
+        logger.warning(
+            "درخواست بررسی جوین اجباری با شناسه نامعتبر رد شد: user_id=%s chat_id=%s",
+            user_id, chat_id,
+        )
+        return False
+
     if _is_admin and _is_admin(user_id):
         return True
     if _member_of_all(_api_request, user_id):
