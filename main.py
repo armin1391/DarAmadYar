@@ -116,15 +116,11 @@ def answer_callback(callback_id: str, text: str = "") -> None:
 
 
 def show_main_menu(chat_id: int, first_name: str = "") -> None:
-    name = first_name.strip() or "کاربر"
-    channel_url = str(getattr(config, "MAIN_CHANNEL_URL", "")).strip()
-    channel_line = f"\n{channel_url}" if channel_url else "\n(لینک کانال رسمی هنوز در تنظیمات ثبت نشده است.)"
     welcome = (
-        f"سلام {name} 👋\n"
-        "به ربات درآمد یار | کسب درآمد خوش اومدی\n"
-        "برای اطلاع از خبرها و اطلاعیه‌های رسمی، کانال اصلی ربات رو دنبال کن:"
-        f"{channel_line}\n\n"
-        "اگه مشکلی با ربات داشتی، کافیه دستور /start رو دوباره بفرستی."
+        "سلام👋 به ربات درآمد یار | کسب درامد خوش اومدی \n"
+        "🌀اعتماد؟! خودت ببین چند نفر برداشت کردند  👇\n"
+        " @ProPool_money\n"
+        "اگه مشکلی با ربات داشتی کافیه /start کنی ربات رو دوباره"
     )
     send_message(chat_id, welcome, MAIN_KEYBOARD)
 
