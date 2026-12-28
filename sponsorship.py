@@ -602,7 +602,7 @@ def handle_message(message: dict[str, Any]) -> bool:
     text = str(message.get("text") or "").strip()
     state = database.get_user_state(user_id)
 
-    if text == "📢 اسپانسر شدن":
+    if text in ("📢 اسپانسر شدن", "🔵 اسپانسر شدن"):
         start_sponsor(chat_id, user_id)
         return True
 
