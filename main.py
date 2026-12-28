@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 import time
 from datetime import datetime
 from typing import Any
@@ -25,6 +27,9 @@ GLOBAL_SEND_INTERVAL = float(getattr(config, "GLOBAL_SEND_INTERVAL", 0.12))
 CHAT_SEND_INTERVAL = float(getattr(config, "CHAT_SEND_INTERVAL", 1.1))
 _last_global_send = 0.0
 _last_chat_send: dict[int, float] = {}
+_referral_notification_queue: queue.Queue = queue.Queue()
+REFERRAL_MONITOR_BATCH_SIZE = 20
+REFERRAL_MONITOR_INTERVAL = 5.0
 
 MAIN_KEYBOARD = {
     "keyboard": [
@@ -73,13 +78,15 @@ def api_request(
     method: str,
     payload: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
+    request_session: requests.Session | None = None,
 ) -> dict[str, Any]:
     url = f"{BASE_URL}/{method}"
+    client = request_session or session
     for attempt in range(4):
         if payload is not None:
-            response = session.post(url, json=payload, timeout=config.REQUEST_TIMEOUT)
+            response = client.post(url, json=payload, timeout=config.REQUEST_TIMEOUT)
         else:
-            response = session.get(url, params=params, timeout=config.REQUEST_TIMEOUT)
+            response = client.get(url, params=params, timeout=config.REQUEST_TIMEOUT)
 
         try:
             data = response.json()
@@ -423,62 +430,92 @@ def show_treasury_admin(chat_id: int, user_id: int) -> None:
     )
 
 
-def handle_chat_member_update(update: dict[str, Any]) -> None:
-    """رویداد خروج از کانال را بدون اسکن دوره‌ای و درخواست‌های اضافی بررسی می‌کند."""
-    event = update.get("chat_member") or {}
-    chat = event.get("chat") or {}
-    chat_id = chat.get("id")
-    old_member = event.get("old_chat_member") or {}
-    new_member = event.get("new_chat_member") or {}
-    member_user = new_member.get("user") or old_member.get("user") or {}
-    user_id = member_user.get("id")
-    if chat_id is None or user_id is None:
-        return
-
-    required_ids = {
-        int(item["chat_id"])
-        for item in database.get_required_channels()
-        if item.get("chat_id") is not None
-    }
+def notify_referral_reversal(result: dict[str, Any]) -> None:
     try:
-        channel_id = int(chat_id)
-        invited_user_id = int(user_id)
-    except (TypeError, ValueError):
-        return
-    if channel_id not in required_ids:
-        return
-
-    old_status = str(old_member.get("status") or "").lower()
-    new_status = str(new_member.get("status") or "").lower()
-    old_present = old_status in ("member", "administrator", "creator", "admin", "owner") or (
-        old_status == "restricted" and old_member.get("is_member") is True
-    )
-    new_absent = new_status in ("left", "kicked", "banned") or (
-        new_status == "restricted" and new_member.get("is_member") is False
-    )
-    if not old_present or not new_absent:
-        return
-
-    result = database.reverse_referral_reward(invited_user_id, channel_id)
-    if not result.get("ok"):
-        return
-    try:
+        amount = int(result["amount"])
+        debited = int(result.get("debited", amount))
+        debt_added = int(result.get("debt_added", 0))
+        detail = f"{debited:,} تومان از موجودی کیف پول کسر شد."
+        if debt_added:
+            detail += f" به‌دلیل کافی نبودن موجودی، {debt_added:,} تومان بدهی ثبت شد و از پاداش‌های بعدی تسویه می‌شود."
         send_message(
             int(result["referrer_id"]),
             "⚠️ پاداش زیرمجموعه‌گیری برگشت داده شد.\n"
-            f"کاربر دعوت‌شده شما از یکی از کانال‌های جوین اجباری خارج شد و مبلغ {int(result['amount']):,} تومان از پاداش او کسر شد.",
+            f"کاربر دعوت‌شده از یکی از کانال‌های جوین اجباری خارج شد؛ مبلغ پاداش {amount:,} تومان لغو شد.\n"
+            f"{detail}",
             MAIN_KEYBOARD,
         )
     except Exception as exc:
         logger.warning("اعلان برگشت پاداش به معرف ارسال نشد: %s", exc)
-    try:
-        send_message(
-            invited_user_id,
-            "⚠️ چون در دوره بررسی ۷روزه از یکی از کانال‌های جوین اجباری خارج شدی، پاداش دعوتت از کیف پول معرف برگشت داده شد. تا پایان دوره باید عضو کانال‌های اجباری بمانی.",
-            MAIN_KEYBOARD,
-        )
-    except Exception as exc:
-        logger.warning("اعلان خروج از کانال به زیرمجموعه ارسال نشد: %s", exc)
+
+
+def referral_membership_monitor() -> None:
+    """بررسی عضویت‌ها در نخ جداگانه؛ خطاهای API هرگز به‌عنوان خروج تلقی نمی‌شوند."""
+    worker_session = requests.Session()
+    cursor = 0
+    while True:
+        try:
+            channels = database.get_required_channels()
+            referrals = database.get_referrals_to_monitor(
+                cursor, REFERRAL_MONITOR_BATCH_SIZE
+            )
+            if not referrals:
+                cursor = 0
+                time.sleep(REFERRAL_MONITOR_INTERVAL)
+                continue
+
+            for referral in referrals:
+                invited_user_id = int(referral["invited_user_id"])
+                cursor = invited_user_id
+                for channel in channels:
+                    try:
+                        member = api_request(
+                            "getChatMember",
+                            params={
+                                "chat_id": int(channel["chat_id"]),
+                                "user_id": invited_user_id,
+                            },
+                            request_session=worker_session,
+                        ).get("result") or {}
+                    except Exception as exc:
+                        logger.warning(
+                            "بررسی عضویت زیرمجموعه %s در کانال %s ناموفق بود؛ خروج ثبت نشد: %s",
+                            invited_user_id, channel.get("username"), exc,
+                        )
+                        continue
+
+                    status = str(member.get("status") or "").lower()
+                    if not status:
+                        continue
+                    present = status in ("member", "administrator", "creator", "admin", "owner")
+                    if status == "restricted":
+                        present = member.get("is_member") is True
+                    absent = status in ("left", "kicked", "banned") or (
+                        status == "restricted" and member.get("is_member") is False
+                    )
+                    if absent:
+                        result = database.reverse_referral_reward(
+                            invited_user_id, int(channel["chat_id"])
+                        )
+                        if result.get("ok"):
+                            _referral_notification_queue.put(result)
+                        break
+                    if not present:
+                        # وضعیت ناشناخته را خروج فرض نمی‌کنیم تا خطای API باعث کسر اشتباه نشود.
+                        continue
+        except Exception as exc:
+            logger.exception("خطا در پایش عضویت زیرمجموعه‌ها: %s", exc)
+        time.sleep(REFERRAL_MONITOR_INTERVAL)
+
+
+def drain_referral_notifications() -> None:
+    while True:
+        try:
+            result = _referral_notification_queue.get_nowait()
+        except queue.Empty:
+            return
+        notify_referral_reversal(result)
+
 
 
 def handle_callback(callback: dict[str, Any]) -> None:
@@ -806,6 +843,13 @@ def run() -> None:
 
     logger.info("ربات درآمد یار با نام @%s متصل شد.", BOT_USERNAME)
 
+    monitor_thread = threading.Thread(
+        target=referral_membership_monitor,
+        name="referral-membership-monitor",
+        daemon=True,
+    )
+    monitor_thread.start()
+
     offset = 0
     last_referral_finalize = 0.0
     while True:
@@ -814,14 +858,11 @@ def run() -> None:
             if now - last_referral_finalize >= 60:
                 database.finalize_expired_referrals()
                 last_referral_finalize = now
+            drain_referral_notifications()
 
             result = api_request(
                 "getUpdates",
-                params={
-                    "offset": offset,
-                    "timeout": config.POLLING_TIMEOUT,
-                    "allowed_updates": '["message","callback_query","pre_checkout_query","chat_member"]',
-                },
+                params={"offset": offset, "timeout": config.POLLING_TIMEOUT},
             )
             for update in result.get("result", []):
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
@@ -832,8 +873,6 @@ def run() -> None:
                         handle_callback(update["callback_query"])
                     elif update.get("pre_checkout_query"):
                         sponsor_payments.handle_pre_checkout_query(update["pre_checkout_query"])
-                    elif update.get("chat_member"):
-                        handle_chat_member_update(update)
                 except Exception as exc:
                     logger.error("پردازش رویداد ناموفق بود: %s", exc)
         except KeyboardInterrupt:
