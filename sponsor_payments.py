@@ -473,7 +473,6 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         details["member_count"] = count
         details["amount"] = amount
-        details["payment_method"] = database.get_app_setting("sponsor_payment_method", "bale")
         database.set_user_state(user_id, "sponsor_confirm", details)
         _send(
             chat_id,
