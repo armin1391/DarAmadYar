@@ -195,8 +195,34 @@ def require_membership(user_id: int, chat_id: int, bot_id: int) -> bool:
 
     if _is_admin and _is_admin(user_id):
         return True
-    if _member_of_all(_api_request, user_id):
+
+    # زیرمجموعه‌ای که دوره هفت‌روزه‌اش تمام شده، دیگر مشمول جوین اجباری نیست.
+    if database.is_referral_membership_finished(user_id):
         return True
+
+    if _member_of_all(_api_request, user_id):
+        # پاداش فقط پس از عضویت در تمام کانال‌های فعلی و فقط یک‌بار آزاد می‌شود.
+        reward = database.qualify_referral_reward(user_id)
+        if reward.get("credited"):
+            try:
+                amount = int(reward["amount"])
+                wallet_credit = int(reward.get("wallet_credit", amount))
+                debt_paid = int(reward.get("debt_paid", 0))
+                detail = f"مبلغ {wallet_credit:,} تومان به کیف پولت اضافه شد."
+                if debt_paid:
+                    detail += f" مبلغ {debt_paid:,} تومان هم بابت بدهی قبلی تسویه شد."
+                _send_message(
+                    int(reward["referrer_id"]),
+                    "🎉 پاداش زیرمجموعه‌گیری تأیید شد!\n"
+                    f"زیرمجموعه شما عضو تمام کانال‌های اجباری شد و پاداش {amount:,} تومانی فعال شد.\n"
+                    f"{detail}\n"
+                    "از این لحظه عضویت او تا ۷ روز بررسی می‌شود.",
+                    _keyboard_for_user(int(reward["referrer_id"])),
+                )
+            except Exception as exc:
+                logger.warning("اعلان تأیید پاداش دعوت ارسال نشد: %s", exc)
+        return True
+
     show_membership_gate(chat_id)
     return False
 
