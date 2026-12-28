@@ -551,4 +551,4 @@ def handle_message(message: dict[str, Any]) -> bool:
         return True
 
     if state["state"] == "sponsor_count":
-        normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")).replace(",", "").replace("٬", "").strip()
+    return False
