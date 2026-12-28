@@ -185,10 +185,9 @@ def _create_invoice(user_id: int, chat_id: int, data_order: dict) -> None:
             payload={
                 "chat_id": int(chat_id),
                 "title": "سفارش اسپانسری",
-                "description": f"پرداخت سفارش تبلیغاتی برای {member_count} ممبر",
+                "description": f"سفارش {member_count} ممبر؛ مبلغ {amount_toman:,} تومان",
                 "payload": invoice_payload,
                 "provider_token": provider_token,
-                "currency": "IRR",
                 "prices": [{"label": f"{member_count} ممبر اسپانسری", "amount": amount_irr}],
             },
         )
