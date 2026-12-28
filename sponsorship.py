@@ -251,11 +251,11 @@ def show_pending_sponsor_orders(chat_id: int, user_id: int) -> None:
     for order in orders:
         username = f"@{order['username']}" if order.get("username") else "ندارد"
         caption = (
-            f"📋 درخواست اسپانسر شماره {order['id']}\\n"
-            f"کاربر: {username} | شناسه: {order['user_id']}\\n"
-            f"کانال: {order['channel_username']}\\n"
-            f"تعداد درخواستی: {order['member_count']:,}\\n"
-            f"مبلغ نمایشی: {order['amount']:,} تومان\\n"
+            f"📋 درخواست اسپانسر شماره {order['id']}\n"
+            f"کاربر: {username} | شناسه: {order['user_id']}\n"
+            f"کانال: {order['channel_username']}\n"
+            f"تعداد درخواستی: {order['member_count']:,}\n"
+            f"مبلغ نمایشی: {order['amount']:,} تومان\n"
             f"وضعیت: در انتظار بررسی"
         )
         keyboard = {
@@ -285,9 +285,9 @@ def show_payment_settings(chat_id: int, user_id: int) -> None:
     method_text = "پرداخت داخل بله" if method == "bale" else "کارت‌به‌کارت با رسید"
     _send_message(
         chat_id,
-        "💳 تنظیمات پرداخت اسپانسر\\n\\n"
-        f"روش فعال فعلی: {method_text}\\n"
-        f"شماره کارت: {card if card else 'ثبت نشده'}\\n\\n"
+        "💳 تنظیمات پرداخت اسپانسر\n\n"
+        f"روش فعال فعلی: {method_text}\n"
+        f"شماره کارت: {card if card else 'ثبت نشده'}\n\n"
         "برای تغییر شماره کارت یا جابه‌جایی روش پرداخت، یکی از گزینه‌ها را انتخاب کنید:",
         {"inline_keyboard": [
             [{"text": "✏️ تغییر شماره کارت", "callback_data": "sponsorpay:card"}],
@@ -433,9 +433,9 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             _answer_callback(str(callback.get("id", "")))
             _send_message(
                 chat_id,
-                "💳 تنظیمات پرداخت اسپانسر\\n\\n"
-                f"روش فعال فعلی: {method_text}\\n"
-                f"شماره کارت: {card if card else 'ثبت نشده'}\\n\\n"
+                "💳 تنظیمات پرداخت اسپانسر\n\n"
+                f"روش فعال فعلی: {method_text}\n"
+                f"شماره کارت: {card if card else 'ثبت نشده'}\n\n"
                 "از گزینه‌های زیر برای تغییر تنظیمات استفاده کنید:",
                 {"inline_keyboard": [
                     [{"text": "✏️ تغییر شماره کارت", "callback_data": "sponsorpay:card"}],
