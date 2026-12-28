@@ -10,10 +10,7 @@ import config
 import database
 
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(message)s",
-)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("daramadyar")
 
 BASE_URL = f"{config.BALE_API_BASE}{config.BOT_TOKEN}"
@@ -29,14 +26,6 @@ MAIN_KEYBOARD = {
     "keyboard": [
         [{"text": "💰 کیف پول"}, {"text": "💵 کسب درآمد"}],
         [{"text": "📖 راهنما"}],
-    ],
-    "resize_keyboard": True,
-}
-
-ADMIN_KEYBOARD = {
-    "keyboard": [
-        [{"text": "📊 آمار ربات"}],
-        [{"text": "🔙 بازگشت به منوی اصلی"}],
     ],
     "resize_keyboard": True,
 }
@@ -69,7 +58,7 @@ def api_request(
         error_code = int(data.get("error_code", response.status_code) or 0)
         if response.status_code == 429 or error_code == 429:
             if attempt == 3:
-                raise RuntimeError("محدودیت ارسال بله (429). بعداً دوباره تلاش می‌شود.")
+                raise RuntimeError("محدودیت ارسال بله (429).")
             retry = response.headers.get("Retry-After")
             if retry is None:
                 retry = (data.get("parameters") or {}).get("retry_after", 2)
@@ -119,13 +108,25 @@ def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
     api_request("sendMessage", payload=payload)
 
 
+def answer_callback(callback_id: str, text: str = "") -> None:
+    payload: dict[str, Any] = {"callback_query_id": callback_id}
+    if text:
+        payload["text"] = text
+    api_request("answerCallbackQuery", payload=payload)
+
+
 def show_main_menu(chat_id: int, first_name: str = "") -> None:
     name = first_name.strip() or "کاربر"
-    send_message(
-        chat_id,
-        f"سلام {name} 👋\n\nبه ربات «درآمد یار» خوش آمدی.\nاز منوی زیر استفاده کن:",
-        MAIN_KEYBOARD,
+    channel_url = str(getattr(config, "MAIN_CHANNEL_URL", "")).strip()
+    channel_line = f"\n{channel_url}" if channel_url else "\n(لینک کانال رسمی هنوز در تنظیمات ثبت نشده است.)"
+    welcome = (
+        f"سلام {name} 👋\n"
+        "به ربات درآمد یار | کسب درآمد خوش اومدی\n"
+        "برای اطلاع از خبرها و اطلاعیه‌های رسمی، کانال اصلی ربات رو دنبال کن:"
+        f"{channel_line}\n\n"
+        "اگه مشکلی با ربات داشتی، کافیه دستور /start رو دوباره بفرستی."
     )
+    send_message(chat_id, welcome, MAIN_KEYBOARD)
 
 
 def parse_referrer(start_text: str) -> int | None:
@@ -145,6 +146,109 @@ def referral_link(user_id: int) -> str:
     if not BOT_USERNAME:
         return "لینک دعوت فعلاً در دسترس نیست؛ کمی بعد دوباره امتحان کن."
     return f"https://ble.ir/{BOT_USERNAME}?start=ref_{int(user_id)}"
+
+
+def earning_intro_text(reward: int) -> str:
+    return (
+        f"🤔 {reward:,} تومان برای معرفی یک دوست؟!\n\n"
+        "قبل از هر چیز، شرایط را دقیق بخوان.\n\n"
+        "👥 دوستت باید برای اولین بار با لینک اختصاصی تو وارد ربات شود.\n"
+        f"💰 پاداش ثبت هر دعوت معتبر طبق مبلغ تنظیم‌شده در ربات، {reward:,} تومان است.\n\n"
+        "📌 تعداد دعوت و مبلغ پاداش در کیف پول ثبت می‌شود.\n"
+        "برای دیدن جزئیات و لینک اختصاصی، پیام بعدی را بررسی کن."
+    )
+
+
+def earning_details_text(user_id: int) -> str:
+    reward = max(0, int(getattr(config, "INVITE_REWARD", 500)))
+    stats = database.get_referral_stats(user_id)
+    link = referral_link(user_id)
+    return (
+        "🎁 لینک دعوت اختصاصی شما آماده است\n"
+        "لینک مخصوص حساب شما ساخته شده است. دعوت فقط زمانی معتبر است که فرد جدید برای اولین بار با همین لینک وارد ربات شود.\n"
+        f"🔗 لینک شما: {link}\n\n"
+        "📋 مراحل ثبت دعوت\n"
+        "۱. لینک بالا را کپی کن و برای دوستانت بفرست.\n"
+        "۲. دوستت باید از همان لینک وارد ربات شود.\n"
+        "۳. پس از ثبت‌نام موفق کاربر جدید، پاداش طبق تنظیمات فعلی به کیف پولت اضافه می‌شود.\n\n"
+        "💰 پاداش هر زیرمجموعه‌گیری چقدره؟!\n"
+        f"۱ دعوت: {reward:,} تومان\n"
+        f"۳ دعوت: {reward * 3:,} تومان\n"
+        f"۵ دعوت: {reward * 5:,} تومان\n\n"
+        f"👥 دعوت‌های ثبت‌شده: {stats['invited']:,}\n"
+        f"✅ دعوت‌های دارای پاداش: {stats['rewarded']:,}"
+    )
+
+
+def earning_keyboard(user_id: int) -> dict:
+    link = referral_link(user_id)
+    return {
+        "inline_keyboard": [
+            [{"text": "📋 کپی لینک دعوت", "copy_text": {"text": link}}],
+            [{"text": "🛡 شرایط گرفتن پاداش", "callback_data": "earning:rules"}],
+            [{"text": "🏠 بازگشت به صفحه اصلی", "callback_data": "earning:home"}],
+        ]
+    }
+
+
+def rules_keyboard() -> dict:
+    return {
+        "inline_keyboard": [
+            [{"text": "🏠 بازگشت به صفحه اصلی", "callback_data": "earning:home"}],
+            [{"text": "🔗 مشاهده لینک دعوت", "callback_data": "earning:details"}],
+        ]
+    }
+
+
+def show_earning(chat_id: int, user_id: int) -> None:
+    reward = max(0, int(getattr(config, "INVITE_REWARD", 500)))
+    send_message(chat_id, earning_intro_text(reward))
+    send_message(chat_id, earning_details_text(user_id), earning_keyboard(user_id))
+
+
+def show_reward_rules(chat_id: int) -> None:
+    rules = (
+        "🛡 شرایط ثبت و اعتبار پاداش زیرمجموعه‌گیری\n"
+        "پاداش فقط برای زیرمجموعه معتبر طبق قواعد فعلی ربات محاسبه می‌شود.\n\n"
+        "📚 توضیحات\n"
+        "• فرد باید برای اولین بار با لینک اختصاصی شما وارد ربات شود.\n"
+        "• دعوت از خود و ثبت دوباره یک کاربر به‌عنوان دعوت جدید پذیرفته نمی‌شود.\n"
+        "• پاداش پس از ثبت‌نام موفق کاربر جدید، طبق مبلغ تنظیم‌شده در config.py به کیف پول معرف اضافه می‌شود.\n\n"
+        "⚠️ توجه: در نسخه فعلی، عضویت کانال‌های اسپانسر و دوره کنترل ۷روزه هنوز در منطق پرداخت پیاده‌سازی نشده‌اند؛ بنابراین این موارد را شرط فعال و تضمین‌شده در نظر نگیر."
+    )
+    send_message(chat_id, rules, rules_keyboard())
+
+
+def handle_callback(callback: dict[str, Any]) -> None:
+    callback_id = str(callback.get("id", ""))
+    data = str(callback.get("data", ""))
+    message = callback.get("message") or {}
+    chat = message.get("chat") or {}
+    user = callback.get("from") or {}
+    chat_id = chat.get("id")
+    user_id = user.get("id")
+
+    if not callback_id:
+        return
+
+    try:
+        if data == "earning:rules" and chat_id is not None:
+            answer_callback(callback_id)
+            show_reward_rules(int(chat_id))
+        elif data == "earning:home" and chat_id is not None:
+            answer_callback(callback_id)
+            show_main_menu(int(chat_id), str(user.get("first_name") or ""))
+        elif data == "earning:details" and chat_id is not None and user_id is not None:
+            answer_callback(callback_id)
+            send_message(int(chat_id), earning_details_text(int(user_id)), earning_keyboard(int(user_id)))
+        else:
+            answer_callback(callback_id, "این دکمه معتبر نیست.")
+    except Exception as exc:
+        logger.error("پردازش دکمه ناموفق بود: %s", exc)
+        try:
+            answer_callback(callback_id, "انجام عملیات ناموفق بود.")
+        except Exception:
+            pass
 
 
 def handle_user_message(message: dict[str, Any]) -> None:
@@ -172,7 +276,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
             try:
                 send_message(
                     int(result["referrer_id"]),
-                    f"🎉 یک دعوت موفق داشتی! مبلغ {int(getattr(config, 'INVITE_REWARD', 500)):,} تومان به کیف پولت اضافه شد.",
+                    f"🎉 یک دعوت جدید با لینک تو ثبت شد؛ {int(getattr(config, 'INVITE_REWARD', 500)):,} تومان به کیف پولت اضافه شد.",
                     MAIN_KEYBOARD,
                 )
             except Exception as exc:
@@ -180,7 +284,6 @@ def handle_user_message(message: dict[str, Any]) -> None:
         show_main_menu(chat_id, user.get("first_name", ""))
         return
 
-    # ثبت کاربران قدیمی بدون نسبت دادن دعوت؛ لینک دعوت فقط برای ثبت‌نام جدید معتبر است.
     database.register_user(
         user_id=user_id,
         first_name=user.get("first_name", ""),
@@ -192,58 +295,39 @@ def handle_user_message(message: dict[str, Any]) -> None:
         stats = database.get_referral_stats(user_id)
         send_message(
             chat_id,
-            f"💰 کیف پول شما\n\nموجودی: {balance:,} تومان\nدعوت‌های موفق: {stats['rewarded']:,}",
+            f"💰 کیف پول شما\n\nموجودی: {balance:,} تومان\nدعوت‌های ثبت‌شده: {stats['invited']:,}\nدعوت‌های دارای پاداش: {stats['rewarded']:,}",
             MAIN_KEYBOARD,
         )
         return
 
     if text == "💵 کسب درآمد":
-        stats = database.get_referral_stats(user_id)
-        link = referral_link(user_id)
-        reward = int(getattr(config, "INVITE_REWARD", 500))
-        send_message(
-            chat_id,
-            f"💵 کسب درآمد از دعوت دوستان\n\n"
-            f"🔗 لینک اختصاصی تو:\n{link}\n\n"
-            f"💰 پاداش هر دعوت موفق: {reward:,} تومان\n"
-            f"👥 تعداد دعوت‌های موفق: {stats['rewarded']:,}\n\n"
-            "فقط کاربری که برای اولین بار با لینک تو وارد ربات شود، دعوت موفق محسوب می‌شود.",
-            MAIN_KEYBOARD,
-        )
+        show_earning(chat_id, user_id)
         return
 
     if text == "📖 راهنما":
         send_message(
             chat_id,
             "📖 راهنمای درآمد یار\n\n"
-            "۱. از بخش «کسب درآمد» لینک اختصاصی خودت را بگیر.\n"
-            "۲. دوستت باید برای اولین بار از همان لینک وارد ربات شود.\n"
-            "۳. پاداش طبق مبلغ تنظیم‌شده در config.py به کیف پولت اضافه می‌شود.\n"
-            "۴. موجودی را از بخش «کیف پول» ببین.",
+            "۱. از بخش «کسب درآمد» لینک اختصاصی خودت را دریافت کن.\n"
+            "۲. کاربر جدید باید برای اولین بار از همان لینک وارد ربات شود.\n"
+            "۳. پاداش مطابق مبلغ تنظیم‌شده در config.py به کیف پول معرف اضافه می‌شود.\n"
+            "۴. موجودی و دعوت‌ها را از بخش «کیف پول» ببین.",
             MAIN_KEYBOARD,
         )
         return
 
     if text in ("🛠 پنل مدیریت", "/admin"):
         if is_admin(user_id):
-            send_message(chat_id, "🛠 پنل مدیریت درآمد یار", ADMIN_KEYBOARD)
+            send_message(chat_id, "🛠 پنل مدیریت درآمد یار", MAIN_KEYBOARD)
         else:
             send_message(chat_id, "⛔️ دسترسی به پنل مدیریت نداری.", MAIN_KEYBOARD)
         return
 
     if text == "📊 آمار ربات":
         if is_admin(user_id):
-            send_message(
-                chat_id,
-                f"📊 تعداد کاربران ثبت‌شده: {database.get_user_count():,}",
-                ADMIN_KEYBOARD,
-            )
+            send_message(chat_id, f"📊 تعداد کاربران ثبت‌شده: {database.get_user_count():,}", MAIN_KEYBOARD)
         else:
             send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
-        return
-
-    if text == "🔙 بازگشت به منوی اصلی":
-        show_main_menu(chat_id, user.get("first_name", ""))
         return
 
 
@@ -271,12 +355,13 @@ def run() -> None:
             )
             for update in result.get("result", []):
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
-                message = update.get("message")
-                if message:
-                    try:
-                        handle_user_message(message)
-                    except Exception as exc:
-                        logger.error("پردازش پیام ناموفق بود: %s", exc)
+                try:
+                    if update.get("message"):
+                        handle_user_message(update["message"])
+                    elif update.get("callback_query"):
+                        handle_callback(update["callback_query"])
+                except Exception as exc:
+                    logger.error("پردازش رویداد ناموفق بود: %s", exc)
         except KeyboardInterrupt:
             logger.info("ربات متوقف شد.")
             break
