@@ -125,6 +125,12 @@ def init_db() -> None:
                 FOREIGN KEY(withdrawal_id) REFERENCES withdrawal_requests(id)
             );
 
+            -- درخواست‌های برداشت قدیمی که هنوز در انتظار بررسی‌اند نیز باید رزرو شوند.
+            INSERT OR IGNORE INTO treasury_reservations (withdrawal_id, amount, status)
+            SELECT id, amount, 'reserved'
+            FROM withdrawal_requests
+            WHERE status = 'pending';
+
             """
         )
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(sponsor_orders)").fetchall()}
@@ -341,6 +347,7 @@ def get_withdrawal_request(request_id: int) -> dict | None:
 
 def review_withdrawal_request(request_id: int, admin_id: int, approve: bool) -> dict:
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM withdrawal_requests WHERE id = ?",
             (int(request_id),),
@@ -434,6 +441,7 @@ def get_sponsor_order(order_id: int) -> dict | None:
 
 def review_sponsor_order(order_id: int, admin_id: int, approve: bool) -> dict:
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM sponsor_orders WHERE id = ?",
             (int(order_id),),
