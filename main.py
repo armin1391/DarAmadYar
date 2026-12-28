@@ -36,9 +36,27 @@ MAIN_KEYBOARD = {
 }
 
 
+def configured_admin_ids() -> tuple[int, ...]:
+    raw = getattr(config, "ADMIN_IDS", ())
+    if raw is None:
+        return ()
+    if isinstance(raw, (str, int)):
+        raw = (raw,)
+    result = []
+    try:
+        for item in raw:
+            try:
+                result.append(int(str(item).strip()))
+            except (TypeError, ValueError):
+                continue
+    except TypeError:
+        return ()
+    return tuple(result)
+
+
 def is_admin(user_id: int) -> bool:
     try:
-        return int(user_id) in {int(item) for item in config.ADMIN_IDS}
+        return int(user_id) in set(configured_admin_ids())
     except (TypeError, ValueError):
         return False
 
@@ -320,7 +338,7 @@ def notify_admins_withdrawal(request_id: int) -> None:
             f"\nنام صاحب کارت: {request['cardholder']}"
         )
     message += "\n\nاین درخواست را تأیید می‌کنی؟"
-    for admin_id in getattr(config, "ADMIN_IDS", []):
+    for admin_id in configured_admin_ids():
         try:
             send_message(int(admin_id), message, admin_withdrawal_keyboard(request_id))
         except Exception as exc:
