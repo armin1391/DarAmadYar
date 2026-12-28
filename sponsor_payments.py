@@ -406,7 +406,7 @@ def handle_message(message: dict[str, Any]) -> bool:
         return False
 
     current = str(state.get("state") or "")
-    details = dict(state.get("data") or "")
+    details = dict(state.get("data") or {})
 
     if current == "sponsor_count":
         normalized = text.translate(str.maketrans(
