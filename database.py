@@ -43,6 +43,29 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user
             ON wallet_transactions(user_id, id DESC);
 
+            CREATE TABLE IF NOT EXISTS referral_rewards (
+                invited_user_id INTEGER PRIMARY KEY,
+                referrer_id INTEGER NOT NULL,
+                reward_amount INTEGER NOT NULL CHECK(reward_amount > 0),
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                qualified_at TEXT,
+                monitor_until TEXT,
+                reversed_at TEXT,
+                FOREIGN KEY(invited_user_id) REFERENCES users(user_id),
+                FOREIGN KEY(referrer_id) REFERENCES users(user_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_referral_rewards_monitor
+            ON referral_rewards(status, monitor_until);
+
+            CREATE TABLE IF NOT EXISTS referral_debts (
+                referrer_id INTEGER PRIMARY KEY,
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(referrer_id) REFERENCES users(user_id)
+            );
+
             CREATE TABLE IF NOT EXISTS withdrawal_requests (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL,
@@ -151,10 +174,10 @@ def register_user(
     referrer_id: Optional[int] = None,
     invite_reward: int = 0,
 ) -> dict:
-    """ثبت اتمیک کاربر؛ پاداش فقط برای ثبت‌نام واقعاً جدید پرداخت می‌شود."""
+    """ثبت اتمیک کاربر؛ پاداش دعوت تا تکمیل عضویت کانال‌ها معلق می‌ماند."""
     user_id = int(user_id)
-    reward_paid = False
     valid_referrer = None
+    referral_created = False
 
     with connect() as conn:
         existing = conn.execute(
@@ -166,7 +189,10 @@ def register_user(
                 "UPDATE users SET first_name = ?, username = ? WHERE user_id = ?",
                 (first_name or "", username, user_id),
             )
-            return {"is_new": False, "reward_paid": False, "referrer_id": None}
+            return {
+                "is_new": False, "reward_paid": False,
+                "referral_created": False, "referrer_id": None,
+            }
 
         if referrer_id is not None:
             referrer_id = int(referrer_id)
@@ -185,28 +211,217 @@ def register_user(
             (user_id, first_name or "", username, valid_referrer),
         )
 
-        if valid_referrer is not None and int(invite_reward) > 0:
-            reward = int(invite_reward)
+        reward = max(0, int(invite_reward))
+        if valid_referrer is not None and reward > 0:
+            conn.execute(
+                """
+                INSERT INTO referral_rewards
+                    (invited_user_id, referrer_id, reward_amount, status)
+                VALUES (?, ?, ?, 'pending')
+                """,
+                (user_id, valid_referrer, reward),
+            )
+            referral_created = True
+
+    return {
+        "is_new": True,
+        "reward_paid": False,
+        "referral_created": referral_created,
+        "referrer_id": valid_referrer,
+    }
+
+
+def qualify_referral_reward(invited_user_id: int) -> dict:
+    """پس از عضویت در همه کانال‌ها، پاداش را دقیقاً یک‌بار و با شروع مهلت ۷روزه ثبت می‌کند."""
+    invited_user_id = int(invited_user_id)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM referral_rewards WHERE invited_user_id = ?",
+            (invited_user_id,),
+        ).fetchone()
+        if not row or row["status"] != "pending":
+            return {"credited": False}
+
+        referrer_id = int(row["referrer_id"])
+        reward = int(row["reward_amount"])
+        debt_row = conn.execute(
+            "SELECT amount FROM referral_debts WHERE referrer_id = ?",
+            (referrer_id,),
+        ).fetchone()
+        old_debt = int(debt_row["amount"]) if debt_row else 0
+        debt_paid = min(old_debt, reward)
+        wallet_credit = reward - debt_paid
+
+        if debt_paid:
+            remaining_debt = old_debt - debt_paid
+            if remaining_debt:
+                conn.execute(
+                    "UPDATE referral_debts SET amount = ?, updated_at = CURRENT_TIMESTAMP WHERE referrer_id = ?",
+                    (remaining_debt, referrer_id),
+                )
+            else:
+                conn.execute("DELETE FROM referral_debts WHERE referrer_id = ?", (referrer_id,))
+
+        if wallet_credit:
             conn.execute(
                 "UPDATE users SET wallet_balance = wallet_balance + ? WHERE user_id = ?",
-                (reward, valid_referrer),
+                (wallet_credit, referrer_id),
             )
             conn.execute(
                 """
                 INSERT INTO wallet_transactions
-                (user_id, amount, transaction_type, description)
+                    (user_id, amount, transaction_type, description)
                 VALUES (?, ?, 'invite_reward', ?)
                 """,
-                (valid_referrer, reward, f"پاداش دعوت کاربر {user_id}"),
+                (referrer_id, wallet_credit, f"پاداش دعوت کاربر {invited_user_id}"),
             )
-            reward_paid = True
+        if debt_paid:
+            conn.execute(
+                """
+                INSERT INTO wallet_transactions
+                    (user_id, amount, transaction_type, description)
+                VALUES (?, ?, 'invite_reward_debt_setoff', ?)
+                """,
+                (referrer_id, debt_paid, f"تسویه بدهی پاداش دعوت کاربر {invited_user_id}"),
+            )
 
-    return {
-        "is_new": True,
-        "reward_paid": reward_paid,
-        "referrer_id": valid_referrer,
-    }
+        conn.execute(
+            """
+            UPDATE referral_rewards
+            SET status = 'credited',
+                qualified_at = CURRENT_TIMESTAMP,
+                monitor_until = datetime('now', '+7 days')
+            WHERE invited_user_id = ? AND status = 'pending'
+            """,
+            (invited_user_id,),
+        )
+        return {
+            "credited": True,
+            "referrer_id": referrer_id,
+            "invited_user_id": invited_user_id,
+            "amount": reward,
+            "wallet_credit": wallet_credit,
+            "debt_paid": debt_paid,
+        }
 
+
+def reverse_referral_reward(invited_user_id: int, channel_id: int | None = None) -> dict:
+    """در صورت خروج در بازه هفت‌روزه، پاداش را برمی‌گرداند؛ کسری به‌صورت بدهی نگه داشته می‌شود."""
+    invited_user_id = int(invited_user_id)
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM referral_rewards WHERE invited_user_id = ?",
+            (invited_user_id,),
+        ).fetchone()
+        if not row or row["status"] != "credited":
+            return {"ok": False}
+        still_in_window = conn.execute(
+            "SELECT datetime(?) > datetime('now') AS active",
+            (row["monitor_until"],),
+        ).fetchone()["active"]
+        if not still_in_window:
+            conn.execute(
+                "UPDATE referral_rewards SET status = 'finalized' WHERE invited_user_id = ?",
+                (invited_user_id,),
+            )
+            return {"ok": False, "expired": True}
+
+        referrer_id = int(row["referrer_id"])
+        reward = int(row["reward_amount"])
+        user = conn.execute(
+            "SELECT wallet_balance FROM users WHERE user_id = ?",
+            (referrer_id,),
+        ).fetchone()
+        balance = int(user["wallet_balance"]) if user else 0
+        debit = min(balance, reward)
+        debt_added = reward - debit
+
+        if debit:
+            conn.execute(
+                "UPDATE users SET wallet_balance = wallet_balance - ? WHERE user_id = ?",
+                (debit, referrer_id),
+            )
+        if debt_added:
+            conn.execute(
+                """
+                INSERT INTO referral_debts (referrer_id, amount)
+                VALUES (?, ?)
+                ON CONFLICT(referrer_id) DO UPDATE SET
+                    amount = referral_debts.amount + excluded.amount,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                (referrer_id, debt_added),
+            )
+        conn.execute(
+            """
+            INSERT INTO wallet_transactions
+                (user_id, amount, transaction_type, description)
+            VALUES (?, ?, 'invite_reward_reversal', ?)
+            """,
+            (referrer_id, -reward, f"لغو پاداش دعوت کاربر {invited_user_id} به‌دلیل خروج از کانال اجباری"),
+        )
+        conn.execute(
+            """
+            UPDATE referral_rewards
+            SET status = 'reversed', reversed_at = CURRENT_TIMESTAMP
+            WHERE invited_user_id = ? AND status = 'credited'
+            """,
+            (invited_user_id,),
+        )
+        return {
+            "ok": True,
+            "referrer_id": referrer_id,
+            "invited_user_id": invited_user_id,
+            "amount": reward,
+            "debited": debit,
+            "debt_added": debt_added,
+            "channel_id": channel_id,
+        }
+
+
+def is_referral_membership_finished(user_id: int) -> bool:
+    """پس از پایان مهلت هفت‌روزه، زیرمجموعه از گیت جوین اجباری معاف می‌شود."""
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT status, monitor_until
+            FROM referral_rewards
+            WHERE invited_user_id = ?
+            """,
+            (int(user_id),),
+        ).fetchone()
+        if not row:
+            return False
+        if row["status"] == "finalized":
+            return True
+        if row["status"] in ("credited", "reversed") and row["monitor_until"]:
+            expired = conn.execute(
+                "SELECT datetime(?) <= datetime('now') AS expired",
+                (row["monitor_until"],),
+            ).fetchone()["expired"]
+            if expired:
+                conn.execute(
+                    "UPDATE referral_rewards SET status = 'finalized' WHERE invited_user_id = ? AND status IN ('credited', 'reversed')",
+                    (int(user_id),),
+                )
+                return True
+        return False
+
+
+def finalize_expired_referrals() -> int:
+    with connect() as conn:
+        cur = conn.execute(
+            """
+            UPDATE referral_rewards
+            SET status = 'finalized'
+            WHERE status IN ('credited', 'reversed')
+              AND monitor_until IS NOT NULL
+              AND datetime(monitor_until) <= datetime('now')
+            """
+        )
+        return int(cur.rowcount)
 
 def get_wallet_balance(user_id: int) -> int:
     with connect() as conn:
@@ -219,21 +434,22 @@ def get_wallet_balance(user_id: int) -> int:
 
 def get_referral_stats(user_id: int) -> dict:
     with connect() as conn:
-        row = conn.execute(
-            """
-            SELECT COUNT(*) AS total,
-                   COALESCE(SUM(
-                       CASE WHEN EXISTS (
-                           SELECT 1 FROM wallet_transactions wt
-                           WHERE wt.user_id = ? AND wt.transaction_type = 'invite_reward'
-                             AND wt.description = 'پاداش دعوت کاربر ' || users.user_id
-                       ) THEN 1 ELSE 0 END
-                   ), 0) AS rewarded
-            FROM users WHERE invited_by = ?
-            """,
-            (int(user_id), int(user_id)),
+        invited = conn.execute(
+            "SELECT COUNT(*) AS total FROM users WHERE invited_by = ?",
+            (int(user_id),),
         ).fetchone()
-        return {"invited": int(row["total"]), "rewarded": int(row["rewarded"])}
+        rewarded = conn.execute(
+            """
+            SELECT COUNT(*) AS total
+            FROM referral_rewards
+            WHERE referrer_id = ? AND status IN ('credited', 'finalized')
+            """,
+            (int(user_id),),
+        ).fetchone()
+        return {
+            "invited": int(invited["total"]),
+            "rewarded": int(rewarded["total"]),
+        }
 
 
 def get_user_count() -> int:
