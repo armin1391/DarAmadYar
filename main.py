@@ -317,6 +317,10 @@ def admin_withdrawal_keyboard(request_id: int) -> dict:
 
 
 def begin_withdrawal(chat_id: int, user_id: int) -> None:
+    treasury = database.get_treasury_summary()
+    if treasury["available"] <= 0:
+        send_message(chat_id, "فعلا نمیتونی از کیف پولت برداشت کنی\nاین به معنی این نیست که نمیتونی کاربر دعوت کنی و ماداش بگیری!", MAIN_KEYBOARD)
+        return
     balance = database.get_wallet_balance(user_id)
     if balance <= 0:
         send_message(chat_id, "موجودی کیف پول شما برای برداشت کافی نیست.", MAIN_KEYBOARD)
@@ -399,6 +403,25 @@ def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int
         send_message(chat_id, f"❌ درخواست شماره {request_id} رد شد و مبلغ به کیف پول کاربر برگشت.")
 
 
+def show_treasury_admin(chat_id: int, user_id: int) -> None:
+    if not is_admin(user_id):
+        send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
+        return
+    summary = database.get_treasury_summary()
+    send_message(
+        chat_id,
+        "🏦 خزانه درآمدیار\n\n"
+        f"موجودی کل خزانه: {summary['balance']:,} تومان\n"
+        f"مبلغ رزروشده برای برداشت‌ها: {summary['reserved']:,} تومان\n"
+        f"موجودی قابل‌برداشت: {summary['available']:,} تومان",
+        {"inline_keyboard": [
+            [{"text": "➕ واریز دستی به خزانه", "callback_data": "treasury:deposit"}],
+            [{"text": "🔄 به‌روزرسانی", "callback_data": "treasury:refresh"}],
+            [{"text": "🔙 بازگشت به پنل مدیریت", "callback_data": "treasury:back"}],
+        ]},
+    )
+
+
 def handle_callback(callback: dict[str, Any]) -> None:
     callback_id = str(callback.get("id", ""))
     data = str(callback.get("data", ""))
@@ -414,6 +437,25 @@ def handle_callback(callback: dict[str, Any]) -> None:
     try:
         if data == "membership:check":
             sponsorship.handle_callback(callback, BOT_ID)
+            return
+
+        if data.startswith("treasury:") and chat_id is not None and user_id is not None:
+            if not is_admin(int(user_id)):
+                answer_callback(callback_id, "دسترسی غیرمجاز.")
+                return
+            action = data.split(":", 1)[1]
+            if action == "deposit":
+                database.set_user_state(int(user_id), "treasury_deposit_amount", {})
+                answer_callback(callback_id)
+                send_message(int(chat_id), "مبلغی را که می‌خواهی به خزانه اضافه کنی، به تومان وارد کن:")
+            elif action == "refresh":
+                answer_callback(callback_id, "موجودی به‌روزرسانی شد.")
+                show_treasury_admin(int(chat_id), int(user_id))
+            elif action == "back":
+                answer_callback(callback_id)
+                sponsorship.show_admin_panel(int(chat_id), int(user_id))
+            else:
+                answer_callback(callback_id, "عملیات نامعتبر است.")
             return
 
         if user_id is not None and chat_id is not None:
@@ -535,6 +577,13 @@ def handle_user_message(message: dict[str, Any]) -> None:
     if not sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
         return
 
+    if text == "🏦 خزانه درآمدیار":
+        if not is_admin(user_id):
+            send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
+        else:
+            show_treasury_admin(chat_id, user_id)
+        return
+
     if sponsor_payments.handle_message(message):
         return
 
@@ -542,6 +591,24 @@ def handle_user_message(message: dict[str, Any]) -> None:
         return
 
     current_state = database.get_user_state(user_id)
+    if current_state and current_state["state"] == "treasury_deposit_amount":
+        if not is_admin(user_id):
+            database.clear_user_state(user_id)
+            send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
+            return
+        normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")).replace(",", "").replace("٬", "").replace(" ", "")
+        try:
+            amount = int(normalized)
+            database.add_treasury_deposit(amount, user_id)
+        except (ValueError, TypeError) as exc:
+            send_message(chat_id, str(exc) or "لطفاً مبلغ معتبر و بزرگ‌تر از صفر وارد کن.")
+            return
+        database.clear_user_state(user_id)
+        summary = database.get_treasury_summary()
+        send_message(chat_id, f"✅ مبلغ {amount:,} تومان به خزانه اضافه شد.\nموجودی قابل‌برداشت فعلی: {summary['available']:,} تومان")
+        show_treasury_admin(chat_id, user_id)
+        return
+
     if current_state and current_state["state"] == "withdraw_admin_message":
         if not is_admin(user_id):
             database.clear_user_state(user_id)
@@ -573,6 +640,11 @@ def handle_user_message(message: dict[str, Any]) -> None:
         balance = database.get_wallet_balance(user_id)
         if amount > balance:
             send_message(chat_id, f"موجودی شما کافی نیست. موجودی فعلی: {balance:,} تومان")
+            return
+        treasury = database.get_treasury_summary()
+        if amount > treasury["available"]:
+            database.clear_user_state(user_id)
+            send_message(chat_id, "فعلا نمیتونی از کیف پولت برداشت کنی\nاین به معنی این نیست که نمیتونی کاربر دعوت کنی و ماداش بگیری!", MAIN_KEYBOARD)
             return
         details = {"method": current_state["data"].get("method", "gift"), "amount": amount}
         if details["method"] == "card":
