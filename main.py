@@ -33,10 +33,9 @@ REFERRAL_MONITOR_INTERVAL = 5.0
 
 MAIN_KEYBOARD = {
     "keyboard": [
-        [{"text": "💰 کیف پول"}, {"text": "💵 کسب درآمد"}],
-        [{"text": "💸 برداشت از کیف پول"}],
-        [{"text": "📢 اسپانسر شدن"}],
-        [{"text": "📖 راهنما"}],
+        [{"text": "🟢 کسب درآمد"}, {"text": "💰 کیف پول"}],
+        [{"text": "🔵 اسپانسر شدن"}],
+        [{"text": "💸 برداشت از کیف پول"}, {"text": "📖 راهنما"}],
     ],
     "resize_keyboard": True,
 }
@@ -807,7 +806,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
         )
         return
 
-    if text == "💵 کسب درآمد":
+    if text in ("💵 کسب درآمد", "🟢 کسب درآمد"):
         show_earning(chat_id, user_id)
         return
 
