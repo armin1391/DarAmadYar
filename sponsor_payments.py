@@ -263,10 +263,8 @@ def handle_callback(callback: dict[str, Any]) -> bool:
             _answer(callback, "سفارش فعالی پیدا نشد.")
             return True
         database.set_user_state(user_id, "sponsor_card_wait_receipt", dict(state.get("data") or {}))
-        _answer(callback, "لطفاً تصویر رسید را ارسال کنید.")
-        _send(chat_id, "📸 حالا تصویر رسید واریز را به‌صورت عکس ارسال کنید. بدون تصویر رسید، سفارش برای مدیریت ارسال نمی‌شود.\nبرای لغو، دکمه زیر را بزنید.", {
-            "inline_keyboard": [[{"text": "❌ لغو خرید", "callback_data": "sponsor:cancel"}]]
-        })
+        _answer(callback)
+        _send(chat_id, "📸 حالا عکس واریزی را فقط به‌صورت عکس بفرستید.")
         return True
 
     if data.startswith("sponsoradmin:"):
