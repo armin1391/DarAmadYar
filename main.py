@@ -19,6 +19,12 @@ logger = logging.getLogger("daramadyar")
 BASE_URL = f"{config.BALE_API_BASE}{config.BOT_TOKEN}"
 session = requests.Session()
 
+# محدودیت ارسال: فاصله کوتاه بین پیام‌های کل ربات و فاصله بیشتر برای هر چت
+GLOBAL_SEND_INTERVAL = float(getattr(config, "GLOBAL_SEND_INTERVAL", 0.12))
+CHAT_SEND_INTERVAL = float(getattr(config, "CHAT_SEND_INTERVAL", 1.1))
+_last_global_send = 0.0
+_last_chat_send: dict[int, float] = {}
+
 MAIN_KEYBOARD = {
     "keyboard": [
         [{"text": "💰 کیف پول"}, {"text": "💵 کسب درآمد"}],
@@ -47,20 +53,86 @@ def is_admin(user_id: int) -> bool:
     return int(user_id) in admin_ids
 
 
-def api_request(method: str, payload: dict[str, Any] | None = None,
-                params: dict[str, Any] | None = None) -> dict[str, Any]:
+def _retry_after(response: requests.Response, data: dict[str, Any]) -> float:
+    """زمان انتظار اعلام‌شده از طرف API را استخراج می‌کند."""
+    value = response.headers.get("Retry-After")
+    if value is None:
+        value = (data.get("parameters") or {}).get("retry_after")
+    try:
+        return max(1.0, min(float(value), 60.0))
+    except (TypeError, ValueError):
+        return 2.0
+
+
+def api_request(
+    method: str,
+    payload: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """در برابر محدودیت 429 و خطاهای موقت سرور، با مکث محدود تلاش مجدد می‌کند."""
     url = f"{BASE_URL}/{method}"
-    response = session.post(url, json=payload, timeout=config.REQUEST_TIMEOUT) if payload else session.get(
-        url, params=params, timeout=config.REQUEST_TIMEOUT
-    )
-    response.raise_for_status()
-    data = response.json()
-    if not data.get("ok"):
-        raise RuntimeError(data.get("description", f"Bale API error: {method}"))
-    return data
+
+    for attempt in range(4):
+        if payload is not None:
+            response = session.post(
+                url, json=payload, timeout=config.REQUEST_TIMEOUT
+            )
+        else:
+            response = session.get(
+                url, params=params, timeout=config.REQUEST_TIMEOUT
+            )
+
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+
+        error_code = int(data.get("error_code", response.status_code) or 0)
+        if response.status_code == 429 or error_code == 429:
+            if attempt == 3:
+                raise RuntimeError("محدودیت ارسال بله (429)؛ پس از مدتی دوباره تلاش می‌شود.")
+            delay = _retry_after(response, data)
+            logger.warning("محدودیت موقت بله؛ تلاش مجدد پس از %.1f ثانیه.", delay)
+            time.sleep(delay)
+            continue
+
+        if response.status_code >= 500:
+            if attempt == 3:
+                raise RuntimeError(f"خطای موقت سرور بله: HTTP {response.status_code}")
+            time.sleep(min(2 ** attempt, 8))
+            continue
+
+        if response.status_code >= 400:
+            description = data.get("description", "درخواست توسط بله پذیرفته نشد.")
+            raise RuntimeError(f"خطای API بله: HTTP {response.status_code} - {description}")
+
+        if not data.get("ok"):
+            description = data.get("description", f"Bale API error: {method}")
+            raise RuntimeError(str(description))
+
+        return data
+
+    raise RuntimeError("ارتباط با API بله پس از چند تلاش ناموفق بود.")
+
+
+def _wait_before_send(chat_id: int) -> None:
+    """سرعت ارسال پیام را کنترل می‌کند تا ربات وارد حلقه ارسال نشود."""
+    global _last_global_send
+
+    now = time.monotonic()
+    global_wait = GLOBAL_SEND_INTERVAL - (now - _last_global_send)
+    chat_wait = CHAT_SEND_INTERVAL - (now - _last_chat_send.get(int(chat_id), 0.0))
+    wait = max(global_wait, chat_wait, 0.0)
+    if wait:
+        time.sleep(wait)
+
+    sent_at = time.monotonic()
+    _last_global_send = sent_at
+    _last_chat_send[int(chat_id)] = sent_at
 
 
 def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
+    _wait_before_send(chat_id)
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
     if keyboard is not None:
         payload["reply_markup"] = keyboard
@@ -167,7 +239,8 @@ def handle_user_message(message: dict[str, Any]) -> None:
         show_main_menu(chat_id, user.get("first_name", ""))
         return
 
-    send_message(chat_id, "از دکمه‌های منو استفاده کن.", MAIN_KEYBOARD)
+    # پیام‌های ناشناخته عمداً بی‌پاسخ می‌مانند تا ربات اسپم نکند و به 429 نخورد.
+    return
 
 
 def run() -> None:
@@ -191,13 +264,14 @@ def run() -> None:
                 if message:
                     try:
                         handle_user_message(message)
-                    except Exception:
-                        logger.exception("خطا در پردازش پیام")
+                    except Exception as exc:
+                        # از چاپ traceback خودداری می‌کنیم تا توکن موجود در URL لاگ نشود.
+                        logger.error("پردازش پیام ناموفق بود: %s", exc)
         except KeyboardInterrupt:
             logger.info("ربات متوقف شد.")
             break
-        except Exception:
-            logger.exception("خطا در ارتباط با بله؛ تلاش مجدد پس از 5 ثانیه")
+        except Exception as exc:
+            logger.error("خطا در ارتباط با بله: %s؛ تلاش مجدد پس از 5 ثانیه", exc)
             time.sleep(5)
 
 
