@@ -377,12 +377,12 @@ def handle_callback(callback: dict[str, Any]) -> None:
             database.clear_user_state(int(user_id))
             answer_callback(callback_id, "درخواست برداشت ثبت شد.")
             amount = int(details["amount"])
+            notify_admins_withdrawal(request_id)
             send_message(
                 int(chat_id),
                 f"مبلغ {amount:,} تومان از کیف پول شما کم شد.\n- {amount:,} تومان\n\nلطفاً منتظر باشید تا تیم مدیریتی درخواست شما را بررسی و پرداخت را انجام دهد.",
                 MAIN_KEYBOARD,
             )
-            notify_admins_withdrawal(request_id)
         elif data == "withdraw:cancel" and user_id is not None:
             database.clear_user_state(int(user_id))
             answer_callback(callback_id, "درخواست لغو شد.")
