@@ -10,6 +10,7 @@ import requests
 import config
 import database
 import sponsorship
+import sponsor_payments
 
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
@@ -187,6 +188,14 @@ sponsorship.configure(
     is_admin=is_admin,
     main_keyboard=MAIN_KEYBOARD,
     main_keyboard_for=main_keyboard_for,
+)
+
+sponsor_payments.configure(
+    send_message=send_message,
+    send_photo=send_photo,
+    answer_callback=answer_callback,
+    api_request=api_request,
+    is_admin=is_admin,
 )
 
 
@@ -412,6 +421,9 @@ def handle_callback(callback: dict[str, Any]) -> None:
                 answer_callback(callback_id, "ابتدا عضو کانال‌های اسپانسری شوید.")
                 return
 
+        if sponsor_payments.handle_callback(callback):
+            return
+
         if sponsorship.handle_callback(callback, BOT_ID):
             return
         if data.startswith("adminwd:") and chat_id is not None and user_id is not None:
@@ -517,6 +529,9 @@ def handle_user_message(message: dict[str, Any]) -> None:
     )
 
     if not sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
+        return
+
+    if sponsor_payments.handle_message(message):
         return
 
     if sponsorship.handle_message(message):
@@ -640,6 +655,14 @@ def run() -> None:
     me = api_request("getMe").get("result", {})
     BOT_USERNAME = str(me.get("username") or "").lstrip("@")
     BOT_ID = int(me.get("id") or 0)
+    sponsor_payments.configure(
+        send_message=send_message,
+        send_photo=send_photo,
+        answer_callback=answer_callback,
+        api_request=api_request,
+        is_admin=is_admin,
+        bot_id=BOT_ID,
+    )
     if not BOT_USERNAME:
         raise SystemExit("نام کاربری ربات از بله دریافت نشد؛ لینک دعوت ساخته نمی‌شود.")
 
