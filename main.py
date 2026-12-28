@@ -680,7 +680,7 @@ def run() -> None:
                 params={
                     "offset": offset,
                     "timeout": config.POLLING_TIMEOUT,
-                    "allowed_updates": ["message", "callback_query", "pre_checkout_query"],
+                    "allowed_updates": "[\"message\", \"callback_query\", \"pre_checkout_query\"]",
                 },
             )
             for update in result.get("result", []):
