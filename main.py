@@ -677,11 +677,7 @@ def run() -> None:
         try:
             result = api_request(
                 "getUpdates",
-                params={
-                    "offset": offset,
-                    "timeout": config.POLLING_TIMEOUT,
-                    "allowed_updates": "[\"message\", \"callback_query\", \"pre_checkout_query\"]",
-                },
+                params={"offset": offset, "timeout": config.POLLING_TIMEOUT},
             )
             for update in result.get("result", []):
                 offset = max(offset, int(update.get("update_id", 0)) + 1)
