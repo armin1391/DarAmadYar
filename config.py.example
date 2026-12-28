@@ -2,17 +2,16 @@
 BOT_TOKEN = "PASTE_YOUR_BALE_BOT_TOKEN_HERE"
 
 # شناسه عددی ادمین‌ها؛ نمونه: [123456789]
-# تا زمانی که شناسه ادمین اضافه نشده، پنل مدیریت برای هیچ‌کس فعال نیست.
 ADMIN_IDS = []
 
-# مبلغ پاداش هر دعوت موفق (تومان)
+# پاداش هر دعوت موفق (تومان)
 INVITE_REWARD = 500
-
-# کانال‌های جوین اجباری در مراحل بعدی به این شکل اضافه می‌شوند:
-# مثال: ["@channel_one", "@channel_two"]
-REQUIRED_CHANNELS = []
 
 # تنظیمات ارتباط با API بله
 BALE_API_BASE = "https://tapi.bale.ai/bot"
 POLLING_TIMEOUT = 30
 REQUEST_TIMEOUT = 40
+
+# فاصله ارسال پیام‌ها برای جلوگیری از محدودیت API
+GLOBAL_SEND_INTERVAL = 0.12
+CHAT_SEND_INTERVAL = 1.1
