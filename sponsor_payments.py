@@ -541,7 +541,7 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         database.clear_user_state(user_id)
         _notify_admins(order_id)
-        _send(chat_id, f"✅ تصویر رسید دریافت شد و سفارش برای بررسی مدیریت ارسال شد.\nشماره سفارش: {order_id}\nپس از بررسی مدیر، نتیجه برای شما ارسال می‌شود.")
+        _send(chat_id, "✅ عکس واریزی برای ادمین ارسال شد. منتظر تأیید مدیریت باشید.")
         return True
 
     return False
