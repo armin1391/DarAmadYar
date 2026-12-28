@@ -500,6 +500,10 @@ def handle_user_message(message: dict[str, Any]) -> None:
 
     user_id = int(user_id)
 
+    if message.get("successful_payment"):
+        sponsor_payments.handle_successful_payment(message)
+        return
+
     if text.startswith("/start") or text in ("استارت", "شروع"):
         referrer_id = parse_referrer(text) if text.startswith("/start") else None
         result = database.register_user(
@@ -682,6 +686,8 @@ def run() -> None:
                         handle_user_message(update["message"])
                     elif update.get("callback_query"):
                         handle_callback(update["callback_query"])
+                    elif update.get("pre_checkout_query"):
+                        sponsor_payments.handle_pre_checkout_query(update["pre_checkout_query"])
                 except Exception as exc:
                     logger.error("پردازش رویداد ناموفق بود: %s", exc)
         except KeyboardInterrupt:
