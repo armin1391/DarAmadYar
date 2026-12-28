@@ -104,6 +104,27 @@ def init_db() -> None:
                 value TEXT NOT NULL DEFAULT ''
             );
 
+            CREATE TABLE IF NOT EXISTS treasury_transactions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                amount INTEGER NOT NULL,
+                transaction_type TEXT NOT NULL,
+                reference_id TEXT,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_treasury_transaction_reference
+            ON treasury_transactions(transaction_type, reference_id)
+            WHERE reference_id IS NOT NULL AND reference_id != '';
+
+            CREATE TABLE IF NOT EXISTS treasury_reservations (
+                withdrawal_id INTEGER PRIMARY KEY,
+                amount INTEGER NOT NULL CHECK(amount > 0),
+                status TEXT NOT NULL DEFAULT 'reserved',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(withdrawal_id) REFERENCES withdrawal_requests(id)
+            );
+
             """
         )
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(sponsor_orders)").fetchall()}
@@ -266,11 +287,16 @@ def create_withdrawal_request(
     if method not in ("gift", "card"):
         raise ValueError("روش برداشت نامعتبر است.")
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         user = conn.execute(
             "SELECT wallet_balance FROM users WHERE user_id = ?", (user_id,)
         ).fetchone()
         if not user or int(user["wallet_balance"]) < amount:
             raise ValueError("موجودی کیف پول برای این برداشت کافی نیست.")
+        treasury = int(conn.execute("SELECT COALESCE(SUM(amount), 0) AS balance FROM treasury_transactions").fetchone()["balance"])
+        reserved = int(conn.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM treasury_reservations WHERE status = 'reserved'").fetchone()["total"])
+        if treasury - reserved < amount:
+            raise ValueError("فعلا نمیتونی از کیف پولت برداشت کنی\nاین به معنی این نیست که نمیتونی کاربر دعوت کنی و ماداش بگیری!")
         conn.execute(
             "UPDATE users SET wallet_balance = wallet_balance - ? WHERE user_id = ?",
             (amount, user_id),
@@ -291,6 +317,10 @@ def create_withdrawal_request(
             VALUES (?, ?, 'withdrawal_request', ?)
             """,
             (user_id, -amount, f"درخواست برداشت شماره {cur.lastrowid}"),
+        )
+        conn.execute(
+            "INSERT INTO treasury_reservations (withdrawal_id, amount, status) VALUES (?, ?, 'reserved')",
+            (int(cur.lastrowid), amount),
         )
         return int(cur.lastrowid)
 
@@ -329,6 +359,19 @@ def review_withdrawal_request(request_id: int, admin_id: int, approve: bool) -> 
             """,
             (new_status, int(admin_id), int(request_id)),
         )
+        reservation = conn.execute(
+            "SELECT amount, status FROM treasury_reservations WHERE withdrawal_id = ?",
+            (int(request_id),),
+        ).fetchone()
+        if reservation and reservation["status"] == "reserved":
+            if approve:
+                conn.execute(
+                    "INSERT INTO treasury_transactions (amount, transaction_type, reference_id, description) VALUES (?, 'withdrawal_paid', ?, ?)",
+                    (-amount, str(request_id), f"پرداخت درخواست برداشت شماره {request_id}"),
+                )
+                conn.execute("UPDATE treasury_reservations SET status = 'paid' WHERE withdrawal_id = ?", (int(request_id),))
+            else:
+                conn.execute("UPDATE treasury_reservations SET status = 'released' WHERE withdrawal_id = ?", (int(request_id),))
         if not approve:
             conn.execute(
                 "UPDATE users SET wallet_balance = wallet_balance + ? WHERE user_id = ?",
@@ -413,6 +456,7 @@ def review_sponsor_order(order_id: int, admin_id: int, approve: bool) -> dict:
             return {"ok": False, "reason": "already_reviewed"}
 
         if approve:
+            _add_sponsor_share(conn, int(order_id), int(row["amount"]))
             conn.execute(
                 """
                 INSERT OR IGNORE INTO required_channels
@@ -549,3 +593,35 @@ def set_app_setting(key: str, value: str) -> None:
             """,
             (str(key), str(value)),
         )
+
+
+# ============================================================
+# خزانه داخلی درآمدیار
+# ============================================================
+
+def get_treasury_summary() -> dict:
+    with connect() as conn:
+        balance = int(conn.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM treasury_transactions").fetchone()["total"])
+        reserved = int(conn.execute("SELECT COALESCE(SUM(amount), 0) AS total FROM treasury_reservations WHERE status = 'reserved'").fetchone()["total"])
+        return {"balance": balance, "reserved": reserved, "available": balance - reserved}
+
+
+def add_treasury_deposit(amount: int, admin_id: int) -> None:
+    amount = int(amount)
+    if amount <= 0:
+        raise ValueError("مبلغ واریز باید بیشتر از صفر باشد.")
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO treasury_transactions (amount, transaction_type, description) VALUES (?, 'admin_deposit', ?)",
+            (amount, f"واریز دستی توسط ادمین {int(admin_id)}"),
+        )
+
+
+def _add_sponsor_share(conn: sqlite3.Connection, order_id: int, amount: int) -> None:
+    share = int(amount) // 2
+    if share <= 0:
+        return
+    conn.execute(
+        "INSERT OR IGNORE INTO treasury_transactions (amount, transaction_type, reference_id, description) VALUES (?, 'sponsor_share', ?, ?)",
+        (share, str(int(order_id)), f"سهم ۵۰ درصدی سفارش اسپانسر شماره {int(order_id)}"),
+    )
