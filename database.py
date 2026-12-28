@@ -99,6 +99,11 @@ def init_db() -> None:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
 
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT ''
+            );
+
             """
         )
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(sponsor_orders)").fetchall()}
@@ -523,3 +528,24 @@ def create_paid_sponsor_order(
             ),
         )
         return {"order_id": int(cur.lastrowid), "created": True}
+
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    """Read a persistent bot setting; defaults keep existing installations compatible."""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT value FROM app_settings WHERE key = ?", (str(key),)
+        ).fetchone()
+        return str(row["value"]) if row else str(default)
+
+
+def set_app_setting(key: str, value: str) -> None:
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT INTO app_settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (str(key), str(value)),
+        )
