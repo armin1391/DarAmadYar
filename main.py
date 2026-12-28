@@ -133,6 +133,8 @@ def _wait_before_send(chat_id: int) -> None:
 def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
     _wait_before_send(chat_id)
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
+    if keyboard is MAIN_KEYBOARD:
+        keyboard = main_keyboard_for(int(chat_id))
     if keyboard is not None:
         payload["reply_markup"] = keyboard
     api_request("sendMessage", payload=payload)
