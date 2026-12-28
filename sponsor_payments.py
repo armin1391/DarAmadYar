@@ -93,8 +93,9 @@ def _notify_admins(order_id: int) -> None:
         f"تعداد سفارش ممبر: {order['member_count']:,}\n"
         f"مبلغ پرداخت‌شده: {order['amount']:,} تومان\n"
         f"شماره سفارش: {order_id}\n"
-        f"شناسه تراکنش بله: {order.get('payment_charge_id') or 'ثبت نشده'}\n\n"
-        "پرداخت توسط بله تأیید شده است. آیا کانال و سفارش را از نظر شرایط تبلیغاتی تأیید می‌کنید؟"
+        f"شناسه یکتای پرداخت: {order.get('payment_charge_id') or 'ثبت نشده'}\n"
+        f"شماره پیگیری درگاه: {order.get('provider_reference') or 'ثبت نشده'}\n\n"
+        "پرداخت توسط بله تأیید شده است. رد سفارش به‌تنهایی وجه را بازپرداخت نمی‌کند. آیا کانال و سفارش را از نظر شرایط تبلیغاتی تأیید می‌کنید؟"
     )
     keyboard = {
         "inline_keyboard": [
@@ -149,7 +150,7 @@ def _review_order(order_id: int, admin_id: int, chat_id: int, approve: bool) -> 
             user_id,
             "❌ سفارش اسپانسری شما توسط مدیریت رد شد. برای پیگیری با پشتیبانی تماس بگیرید.",
         )
-        _send(chat_id, f"❌ سفارش اسپانسر شماره {order_id} رد شد.")
+        _send(chat_id, f"❌ سفارش اسپانسر شماره {order_id} رد شد؛ بازپرداخت خودکار انجام نشده است.")
 
 
 def _create_invoice(user_id: int, chat_id: int, data_order: dict) -> None:
