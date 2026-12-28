@@ -4,8 +4,8 @@ BOT_TOKEN = "PASTE_YOUR_BALE_BOT_TOKEN_HERE"
 # شناسه عددی ادمین‌ها؛ نمونه: [123456789]
 ADMIN_IDS = []
 
-# لینک کانال اصلی ربات (لینک عمومی بله، مانند https://ble.ir/channelname)
-MAIN_CHANNEL_URL = "https://ble.ir/your_channel"
+# آیدی کانال اصلی ربات؛ حتماً با @ نوشته شود، مانند @channelname
+MAIN_CHANNEL_USERNAME = "@ProPool_money"
 
 # پاداش هر دعوت موفق (تومان)
 INVITE_REWARD = 500
