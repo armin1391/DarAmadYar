@@ -77,7 +77,8 @@ def init_db() -> None:
                 channel_title TEXT NOT NULL DEFAULT '',
                 member_count INTEGER NOT NULL CHECK(member_count BETWEEN 1 AND 1000),
                 amount INTEGER NOT NULL CHECK(amount >= 0),
-                receipt_file_id TEXT NOT NULL,
+                receipt_file_id TEXT NOT NULL DEFAULT '',
+                payment_charge_id TEXT,
                 status TEXT NOT NULL DEFAULT 'pending',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 reviewed_by INTEGER,
@@ -98,6 +99,13 @@ def init_db() -> None:
             );
 
             """
+        )
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(sponsor_orders)").fetchall()}
+        if "payment_charge_id" not in columns:
+            conn.execute("ALTER TABLE sponsor_orders ADD COLUMN payment_charge_id TEXT")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_sponsor_orders_payment_charge "
+            "ON sponsor_orders(payment_charge_id) WHERE payment_charge_id IS NOT NULL AND payment_charge_id != ''"
         )
 
 
@@ -465,3 +473,48 @@ def get_pending_sponsor_orders(limit: int = 20) -> list[dict]:
             (max(1, min(int(limit), 100)),),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def get_sponsor_order_by_payment_charge_id(payment_charge_id: str) -> dict | None:
+    if not payment_charge_id:
+        return None
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM sponsor_orders WHERE payment_charge_id = ?",
+            (str(payment_charge_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def create_paid_sponsor_order(
+    user_id: int,
+    username: str | None,
+    channel_username: str,
+    channel_id: int,
+    channel_title: str,
+    member_count: int,
+    amount: int,
+    payment_charge_id: str,
+) -> dict:
+    if not payment_charge_id:
+        raise ValueError("شناسه تراکنش بله خالی است.")
+    with connect() as conn:
+        existing = conn.execute(
+            "SELECT id FROM sponsor_orders WHERE payment_charge_id = ?",
+            (str(payment_charge_id),),
+        ).fetchone()
+        if existing:
+            return {"order_id": int(existing["id"]), "created": False}
+        cur = conn.execute(
+            """
+            INSERT INTO sponsor_orders
+                (user_id, username, channel_username, channel_id, channel_title,
+                 member_count, amount, receipt_file_id, payment_charge_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, '', ?)
+            """,
+            (
+                int(user_id), username, str(channel_username), int(channel_id),
+                str(channel_title), int(member_count), int(amount), str(payment_charge_id),
+            ),
+        )
+        return {"order_id": int(cur.lastrowid), "created": True}
