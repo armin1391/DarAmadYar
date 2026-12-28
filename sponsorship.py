@@ -8,6 +8,24 @@ import config
 import database
 
 
+def _configured_admin_ids() -> tuple[int, ...]:
+    raw = getattr(config, "ADMIN_IDS", ())
+    if raw is None:
+        return ()
+    if isinstance(raw, (str, int)):
+        raw = (raw,)
+    result = []
+    try:
+        for item in raw:
+            try:
+                result.append(int(str(item).strip()))
+            except (TypeError, ValueError):
+                continue
+    except TypeError:
+        return ()
+    return tuple(result)
+
+
 def _username(value: str) -> str | None:
     value = str(value or "").strip()
     if not value.startswith("@"):
@@ -239,7 +257,7 @@ def _send_sponsor_order_to_admins(order_id: int, photo_id: str) -> None:
             {"text": "❌ رد درخواست", "callback_data": f"sponsoradmin:reject:{order_id}"},
         ]]
     }
-    for admin_id in getattr(config, "ADMIN_IDS", []):
+    for admin_id in _configured_admin_ids():
         try:
             _send_photo(int(admin_id), photo_id, caption, keyboard)
         except Exception:
@@ -381,13 +399,13 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             database.set_user_state(user_id, "sponsor_wait_payment", state["data"])
             _send_message(
                 chat_id,
-                "🧪 اطلاعات پرداخت آزمایشی سفارش\n\n"
-                f"مبلغ نمایشی: {amount:,} تومان\n"
-                f"شناسه پرداخت آزمایشی: {card}\n\n"
-                "این نسخه پرداخت واقعی انجام نمی‌دهد. برای ادامه آزمایش، دکمه «پرداخت کردم» را بزنید و تصویر رسید ساختگی را ارسال کنید.",
+                "🧪 اطلاعات سفارش آزمایشی\n\n"
+                f"مبلغ سفارش: {amount:,} تومان\n"
+                f"شماره کارت نمایشی ثبت‌شده: {card}\n\n"
+                "این مرحله فقط برای آزمایش است و پرداخت واقعی انجام نمی‌شود. برای ادامه، دکمه زیر را بزنید و تصویر رسید ساختگی را ارسال کنید.",
                 {
                     "inline_keyboard": [
-                        [{"text": "✅ پرداخت کردم", "callback_data": "sponsor:paid"}],
+                        [{"text": "✅ ادامه آزمایش", "callback_data": "sponsor:paid"}],
                         [{"text": "❌ لغو", "callback_data": "sponsor:cancel"}],
                     ]
                 },
@@ -398,7 +416,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
                 _send_message(chat_id, "سفارش فعالی پیدا نشد.")
                 return True
             database.set_user_state(user_id, "sponsor_receipt", state["data"])
-            _send_message(chat_id, "لطفاً عکس رسید واریزی را همین‌جا ارسال کنید.\nفقط عکس رسید را به‌صورت تصویر بفرستید.", {
+            _send_message(chat_id, "لطفاً تصویر رسید ساختگیِ آزمایشی را همین‌جا ارسال کنید.", {
                 "inline_keyboard": [[{"text": "❌ لغو", "callback_data": "sponsor:cancel"}]]
             })
         return True
@@ -510,7 +528,7 @@ def handle_message(message: dict[str, Any]) -> bool:
         if not photo_id:
             _send_message(chat_id, "دریافت عکس ناموفق بود؛ دوباره ارسال کن.")
             return True
-        if not getattr(config, "ADMIN_IDS", []):
+        if not _configured_admin_ids():
             _send_message(chat_id, "شناسه ادمین‌ها در config.py تنظیم نشده است؛ فعلاً امکان ارسال سفارش برای بررسی وجود ندارد.")
             return True
         data = state["data"]
