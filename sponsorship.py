@@ -142,11 +142,50 @@ def _admin_panel_keyboard() -> dict:
     return {
         "keyboard": [
             [{"text": "📢 مدیریت جوین اجباری"}],
+            [{"text": "📋 درخواست‌های اسپانسر"}],
             [{"text": "📊 آمار ربات"}],
             [{"text": "🏠 بازگشت به صفحه اصلی"}],
         ],
         "resize_keyboard": True,
     }
+
+
+def show_pending_sponsor_orders(chat_id: int, user_id: int) -> None:
+    if not _is_admin(user_id):
+        _send_message(chat_id, "⛔️ دسترسی غیرمجاز.", _main_keyboard)
+        return
+
+    orders = database.get_pending_sponsor_orders(30)
+    if not orders:
+        _send_message(chat_id, "📋 در حال حاضر درخواست اسپانسرِ در انتظار بررسی وجود ندارد.", _admin_panel_keyboard())
+        return
+
+    for order in orders:
+        username = f"@{order['username']}" if order.get("username") else "ندارد"
+        caption = (
+            f"📋 درخواست اسپانسر شماره {order['id']}\\n"
+            f"کاربر: {username} | شناسه: {order['user_id']}\\n"
+            f"کانال: {order['channel_username']}\\n"
+            f"تعداد درخواستی: {order['member_count']:,}\\n"
+            f"مبلغ نمایشی: {order['amount']:,} تومان\\n"
+            f"وضعیت: در انتظار بررسی"
+        )
+        keyboard = {
+            "inline_keyboard": [[
+                {"text": "✅ تأیید و افزودن به جوین اجباری", "callback_data": f"sponsoradmin:approve:{order['id']}"},
+                {"text": "❌ رد درخواست", "callback_data": f"sponsoradmin:reject:{order['id']}"},
+            ]]
+        }
+        receipt = str(order.get("receipt_file_id") or "")
+        if receipt and _send_photo:
+            try:
+                _send_photo(chat_id, receipt, caption, keyboard)
+                continue
+            except Exception:
+                pass
+        _send_message(chat_id, caption, keyboard)
+
+    _send_message(chat_id, "پایان فهرست درخواست‌های در انتظار بررسی.", _admin_panel_keyboard())
 
 
 def show_admin_panel(chat_id: int, user_id: int) -> None:
@@ -384,6 +423,10 @@ def handle_message(message: dict[str, Any]) -> bool:
 
     if text == "📢 مدیریت جوین اجباری":
         show_required_channels(chat_id, user_id)
+        return True
+
+    if text == "📋 درخواست‌های اسپانسر":
+        show_pending_sponsor_orders(chat_id, user_id)
         return True
 
     if text == "🏠 بازگشت به صفحه اصلی":
