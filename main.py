@@ -116,10 +116,13 @@ def answer_callback(callback_id: str, text: str = "") -> None:
 
 
 def show_main_menu(chat_id: int, first_name: str = "") -> None:
+    channel_username = str(getattr(config, "MAIN_CHANNEL_USERNAME", "@ProPool_money")).strip()
+    if channel_username and not channel_username.startswith("@"):
+        channel_username = "@" + channel_username
     welcome = (
         "سلام👋 به ربات درآمد یار | کسب درامد خوش اومدی \n"
         "🌀اعتماد؟! خودت ببین چند نفر برداشت کردند  👇\n"
-        " @ProPool_money\n"
+        f" {channel_username}\n"
         "اگه مشکلی با ربات داشتی کافیه /start کنی ربات رو دوباره"
     )
     send_message(chat_id, welcome, MAIN_KEYBOARD)
