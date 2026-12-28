@@ -312,7 +312,8 @@ def handle_successful_payment(message: dict[str, Any]) -> bool:
     user_id = int(user["id"])
     chat_id = int(chat["id"])
     payload = str(payment.get("invoice_payload") or "")
-    charge_id = str(payment.get("provider_payment_charge_id") or "")
+    charge_id = str(payment.get("telegram_payment_charge_id") or "")
+    provider_reference = str(payment.get("provider_payment_charge_id") or "")
     currency = str(payment.get("currency") or "")
     try:
         total_amount = int(payment.get("total_amount", -1))
@@ -350,6 +351,7 @@ def handle_successful_payment(message: dict[str, Any]) -> bool:
             member_count=int(data["member_count"]),
             amount=int(data["amount"]),
             payment_charge_id=charge_id,
+            provider_reference=provider_reference,
         )
     except Exception:
         logger.exception("ثبت سفارش پرداخت‌شده ناموفق بود؛ user=%s", user_id)
