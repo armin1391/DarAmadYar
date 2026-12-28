@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import re
 from datetime import datetime
 from typing import Any, Callable
 
 import config
 import database
+
+logger = logging.getLogger(__name__)
 
 
 def _configured_admin_ids() -> tuple[int, ...]:
@@ -47,25 +50,47 @@ def _bot_is_admin(api_request: Callable, chat_id: int, bot_id: int) -> bool:
         "getChatMember",
         params={"chat_id": int(chat_id), "user_id": int(bot_id)},
     ).get("result") or {}
-    return member.get("status") in ("administrator", "creator")
+    status = str(member.get("status") or "").strip().lower()
+    if status not in ("administrator", "creator", "admin", "owner"):
+        return False
+    # Bale may require the bot to have member-management permission for getChatMember.
+    if "can_restrict_members" in member and member.get("can_restrict_members") is False:
+        return False
+    return True
 
 
 def _member_of_all(api_request: Callable, user_id: int) -> bool:
-    for channel in database.get_required_channels():
+    """Check every required channel on each incoming message/callback."""
+    channels = database.get_required_channels()
+    for channel in channels:
+        channel_name = str(channel.get("username") or channel.get("chat_id") or "کانال")
         try:
-            member = api_request(
+            channel_id = channel.get("chat_id") or channel.get("username")
+            response = api_request(
                 "getChatMember",
                 params={
-                    "chat_id": int(channel["chat_id"]),
+                    "chat_id": channel_id,
                     "user_id": int(user_id),
                 },
-            ).get("result") or {}
-            status = member.get("status")
-            if status not in ("member", "administrator", "creator") and not (
-                status == "restricted" and member.get("is_member")
-            ):
-                return False
+            )
+            member = (response or {}).get("result") or {}
+            status = str(member.get("status") or "").strip().lower()
+            is_member = member.get("is_member") is True
+
+            if status in ("member", "administrator", "creator", "admin", "owner"):
+                continue
+            if status == "restricted" and is_member:
+                continue
+            logger.info(
+                "جوین اجباری: کاربر %s عضو کانال %s نیست؛ status=%s",
+                user_id, channel_name, status or "نامشخص",
+            )
+            return False
         except Exception:
+            logger.exception(
+                "بررسی عضویت کاربر %s در کانال %s ناموفق بود.",
+                user_id, channel_name,
+            )
             return False
     return True
 
@@ -467,10 +492,30 @@ def handle_message(message: dict[str, Any]) -> bool:
             return True
         try:
             info = _chat_info(_api_request, username)
-            if not _bot_is_admin(_api_request, int(info["id"]), int(_api_request("getMe").get("result", {}).get("id", 0))):
-                _send_message(chat_id, "ابتدا ربات را در این کانال ادمین کنید؛ سپس دوباره آیدی کانال را بفرستید.")
+            channel_id = int(info["id"])
+            bot_id = int(_api_request("getMe").get("result", {}).get("id", 0))
+            if not _bot_is_admin(_api_request, channel_id, bot_id):
+                _send_message(
+                    chat_id,
+                    "⛔️ ربات در این کانال ادمین نیست یا مجوز مدیریت اعضا ندارد. "
+                    "ربات را ادمین کنید و دسترسی مدیریت/محدودکردن اعضا را فعال کنید؛ سپس دوباره تلاش کنید.",
+                )
                 return True
-            database.add_required_channel(username, int(info["id"]), str(info.get("title") or username))
+            # Verify that getChatMember is actually usable before saving this channel.
+            try:
+                _api_request(
+                    "getChatMember",
+                    params={"chat_id": channel_id, "user_id": int(user_id)},
+                )
+            except Exception:
+                logger.exception("دسترسی بررسی اعضا برای کانال %s فعال نیست.", username)
+                _send_message(
+                    chat_id,
+                    "⛔️ ربات ادمین است، اما بله اجازه بررسی عضویت اعضا را نمی‌دهد. "
+                    "در دسترسی‌های ادمین کانال، مجوز مدیریت/محدودکردن اعضا را فعال کنید و دوباره تلاش کنید.",
+                )
+                return True
+            database.add_required_channel(username, channel_id, str(info.get("title") or username))
             database.clear_user_state(user_id)
             _send_message(chat_id, f"✅ کانال {username} به جوین اجباری اضافه شد.")
             show_required_channels(chat_id, user_id)
