@@ -616,7 +616,7 @@ def handle_callback(callback: dict[str, Any]) -> None:
                         show_earning(int(chat_id), int(user_id))
             return
 
-        if data.startswith(("earning:", "treasury:", "required:", "sponsorpay:")):
+        if data.startswith(("earning:", "treasury:", "required:", "sponsorpay:", "adminwd:", "sponsoradmin:", "withdraw:method:")):
             if user_id is not None:
                 database.clear_user_state(int(user_id))
 
