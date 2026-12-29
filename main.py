@@ -28,6 +28,7 @@ CHAT_SEND_INTERVAL = float(getattr(config, "CHAT_SEND_INTERVAL", 1.1))
 _last_global_send = 0.0
 _last_chat_send: dict[str, float] = {}
 _referral_notification_queue: queue.Queue = queue.Queue()
+_broadcast_lock = threading.Lock()
 REFERRAL_MONITOR_BATCH_SIZE = 20
 REFERRAL_MONITOR_INTERVAL = 5.0
 
@@ -36,6 +37,7 @@ MAIN_KEYBOARD = {
         [{"text": "📖 راهنما"}, {"text": "کسب درآمد", "style": "success"}],
         [{"text": "اسپانسر شدن", "style": "success"}],
         [{"text": "💰 کیف پول"}, {"text": "💸 برداشت از کیف پول"}],
+        [{"text": "🏆 برترین دعوت‌کنندگان"}],
     ],
     "resize_keyboard": True,
 }
@@ -48,6 +50,7 @@ NAVIGATION_TEXTS = {
     "💰 کیف پول", "💸 برداشت از کیف پول", "🛠 پنل مدیریت", "/admin",
     "🏦 خزانه درآمدیار", "📢 مدیریت جوین اجباری", "📋 درخواست‌های اسپانسر",
     "💳 تنظیمات پرداخت اسپانسر", "🏠 بازگشت به صفحه اصلی", "📊 آمار ربات",
+    "📋 درخواست‌های برداشت", "📣 ارسال همگانی", "🏆 برترین دعوت‌کنندگان",
 }
 
 
@@ -174,6 +177,114 @@ def send_photo(
     if keyboard is not None:
         payload["reply_markup"] = keyboard
     api_request("sendPhoto", payload=payload)
+
+
+def _message_is_forwarded(message: dict[str, Any]) -> bool:
+    return any(
+        key in message and message.get(key) is not None
+        for key in (
+            "forward_origin", "forward_from", "forward_from_chat",
+            "forward_sender_name", "forward_date", "is_automatic_forward",
+        )
+    )
+
+
+def _broadcast_worker(
+    admin_id: int,
+    admin_chat_id: int,
+    message_id: int,
+    text_content: str,
+    entities: list | None,
+    recipients: list[int],
+    forwarded: bool,
+) -> None:
+    sent = 0
+    failed = 0
+    worker_session = requests.Session()
+    try:
+        for index, recipient_id in enumerate(recipients, start=1):
+            try:
+                if forwarded:
+                    api_request(
+                        "forwardMessage",
+                        payload={
+                            "chat_id": int(recipient_id),
+                            "from_chat_id": int(admin_chat_id),
+                            "message_id": int(message_id),
+                        },
+                        request_session=worker_session,
+                    )
+                else:
+                    payload: dict[str, Any] = {
+                        "chat_id": int(recipient_id),
+                        "text": text_content,
+                    }
+                    if entities:
+                        payload["entities"] = entities
+                    api_request("sendMessage", payload=payload, request_session=worker_session)
+                sent += 1
+            except Exception as exc:
+                failed += 1
+                if failed <= 5:
+                    logger.warning("ارسال همگانی به کاربر %s ناموفق بود: %s", recipient_id, exc)
+            if index < len(recipients):
+                time.sleep(max(0.05, GLOBAL_SEND_INTERVAL))
+            if index % 250 == 0:
+                logger.info("پیشرفت ارسال همگانی: %s از %s", index, len(recipients))
+        try:
+            send_message(
+                admin_id,
+                "✅ ارسال همگانی به پایان رسید.\n"
+                f"موفق: {sent:,}\n"
+                f"ناموفق: {failed:,}\n"
+                f"کل کاربران هدف: {len(recipients):,}",
+                MAIN_KEYBOARD,
+            )
+        except Exception:
+            logger.exception("گزارش پایان ارسال همگانی به ادمین ارسال نشد.")
+    finally:
+        worker_session.close()
+        _broadcast_lock.release()
+
+
+def start_admin_broadcast(admin_id: int, chat_id: int, message: dict[str, Any]) -> None:
+    forwarded = _message_is_forwarded(message)
+    message_id = int(message.get("message_id") or 0)
+    text_content = str(message.get("text") or "")
+    if not message_id:
+        send_message(chat_id, "شناسه پیام دریافت نشد؛ لطفاً دوباره پیام را بفرست.")
+        return
+    if not forwarded and not text_content.strip():
+        send_message(chat_id, "لطفاً یک متن بنویس یا پیام موردنظرت را فوروارد کن. عکس و رسانه فقط در حالت فوروارد پشتیبانی می‌شود.")
+        return
+    recipients = database.get_all_user_ids()
+    if not recipients:
+        send_message(chat_id, "هنوز کاربری برای ارسال همگانی ثبت نشده است.")
+        return
+    if not _broadcast_lock.acquire(blocking=False):
+        send_message(chat_id, "یک ارسال همگانی دیگر در حال اجراست؛ لطفاً صبر کن.")
+        return
+    database.clear_user_state(admin_id)
+    try:
+        worker = threading.Thread(
+            target=_broadcast_worker,
+            args=(
+                admin_id, chat_id, message_id, text_content,
+                message.get("entities"), recipients, forwarded,
+            ),
+            name="admin-broadcast",
+            daemon=True,
+        )
+        worker.start()
+    except Exception:
+        _broadcast_lock.release()
+        raise
+    send_message(
+        chat_id,
+        "🚀 ارسال همگانی شروع شد.\n"
+        f"تعداد کاربران هدف: {len(recipients):,}\n"
+        "نتیجه نهایی پس از پایان ارسال برایت فرستاده می‌شود.",
+    )
 
 
 def answer_callback(callback_id: str, text: str = "") -> None:
@@ -480,6 +591,72 @@ def show_treasury_admin(chat_id: int, user_id: int) -> None:
     )
 
 
+def show_admin_stats(chat_id: int, user_id: int) -> None:
+    if not is_admin(user_id):
+        send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
+        return
+    stats = database.get_admin_stats()
+    send_message(
+        chat_id,
+        "📊 آمار ربات درآمدیار\n\n"
+        f"👥 کل کاربران ثبت‌شده: {stats['total_users']:,}\n"
+        f"🆕 عضویت‌های امروز: {stats['today_users']:,}\n"
+        f"🗓 عضویت‌های این ماه: {stats['month_users']:,}\n\n"
+        f"🔗 کل کاربران دعوت‌شده: {stats['total_invited']:,}\n"
+        f"🌱 دعوت‌شده‌های امروز: {stats['today_invited']:,}",
+        MAIN_KEYBOARD,
+    )
+
+
+def show_referral_leaderboard(chat_id: int) -> None:
+    leaders = database.get_top_referrers(10)
+    if not leaders:
+        send_message(chat_id, "🏆 هنوز دعوتی ثبت نشده است.", MAIN_KEYBOARD)
+        return
+    medals = ("🥇", "🥈", "🥉") + ("🎖️",) * 7
+    lines = ["🌟 *برترین کاربران*", ""]
+    for index, leader in enumerate(leaders):
+        display_name = str(leader.get("first_name") or "").strip()
+        if not display_name:
+            display_name = f"کاربر {int(leader['user_id'])}"
+        lines.append(
+            f"{medals[index]} - [{display_name}](uid:{int(leader['user_id'])})"
+            f" | {int(leader['invite_count']):,} زیرمجموعه"
+        )
+    send_message(chat_id, "\n".join(lines), MAIN_KEYBOARD)
+
+
+def show_pending_withdrawals(chat_id: int, user_id: int) -> None:
+    if not is_admin(user_id):
+        send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
+        return
+    requests_list = database.get_pending_withdrawal_requests(50)
+    if not requests_list:
+        send_message(chat_id, "📋 در حال حاضر درخواست برداشتِ در انتظار بررسی وجود ندارد.")
+        sponsorship.show_admin_panel(chat_id, user_id)
+        return
+    for request in requests_list:
+        method_text = "🎁 پاکت هدیه" if request["method"] == "gift" else "💳 کارت بانکی"
+        display_name = str(request.get("first_name") or "بدون نام")
+        caption = (
+            f"📋 درخواست برداشت شماره {int(request['id'])}\n"
+            f"نام کاربر: {display_name}\n"
+            f"شناسه عددی: {int(request['user_id'])}\n"
+            f"مبلغ: {int(request['amount']):,} تومان\n"
+            f"روش برداشت: {method_text}\n"
+            f"تاریخ ثبت: {request.get('created_at') or 'نامشخص'}\n"
+            "وضعیت: در انتظار بررسی"
+        )
+        if request["method"] == "card":
+            caption += (
+                f"\nشماره کارت: {request.get('card_number') or 'ثبت نشده'}"
+                f"\nنام صاحب کارت: {request.get('cardholder') or 'ثبت نشده'}"
+            )
+        send_message(chat_id, caption, admin_withdrawal_keyboard(int(request["id"])))
+    send_message(chat_id, "پایان فهرست درخواست‌های برداشت.")
+    sponsorship.show_admin_panel(chat_id, user_id)
+
+
 def notify_referral_reversal(result: dict[str, Any]) -> None:
     try:
         amount = int(result["amount"])
@@ -772,11 +949,43 @@ def handle_user_message(message: dict[str, Any]) -> None:
     if text in NAVIGATION_TEXTS:
         database.clear_user_state(user_id)
 
+    current_state = database.get_user_state(user_id)
+    if current_state and current_state.get("state") == "admin_broadcast_wait":
+        if not is_admin(user_id):
+            database.clear_user_state(user_id)
+            send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
+            return
+        start_admin_broadcast(user_id, chat_id, message)
+        return
+
     if text == "🏦 خزانه درآمدیار":
         if not is_admin(user_id):
             send_message(chat_id, "⛔️ دسترسی غیرمجاز.")
         else:
             show_treasury_admin(chat_id, user_id)
+        return
+
+    if text == "📋 درخواست‌های برداشت":
+        show_pending_withdrawals(chat_id, user_id)
+        return
+
+    if text == "📣 ارسال همگانی":
+        if not is_admin(user_id):
+            send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
+        else:
+            database.set_user_state(user_id, "admin_broadcast_wait", {})
+            send_message(
+                chat_id,
+                "📣 پیام موردنظرت را بفرست.\n\n"
+                "• اگر پیام را فوروارد کنی، همان پیام با حالت فوروارد برای همه ارسال می‌شود؛ "
+                "فوروارد عکس، ویدئو و بنر دارای لینک هم حفظ می‌شود.\n"
+                "• اگر متن را خودت بنویسی، متن معمولی ارسال می‌شود و فوروارد نخواهد شد.\n"
+                "برای لغو، «لغو» را بفرست.",
+            )
+        return
+
+    if text == "🏆 برترین دعوت‌کنندگان":
+        show_referral_leaderboard(chat_id)
         return
 
     if sponsor_payments.handle_message(message):
@@ -916,10 +1125,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
         return
 
     if text == "📊 آمار ربات":
-        if is_admin(user_id):
-            send_message(chat_id, f"📊 تعداد کاربران ثبت‌شده: {database.get_user_count():,}", MAIN_KEYBOARD)
-        else:
-            send_message(chat_id, "⛔️ دسترسی غیرمجاز.", MAIN_KEYBOARD)
+        show_admin_stats(chat_id, user_id)
         return
 
 
