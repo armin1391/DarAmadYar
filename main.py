@@ -180,8 +180,9 @@ def send_photo(
 
 
 def _message_is_forwarded(message: dict[str, Any]) -> bool:
+    # فیلدهای بولیِ False به‌تنهایی نباید یک پیام معمولی را فوروارد تشخیص دهند.
     return any(
-        key in message and message.get(key) is not None
+        bool(message.get(key))
         for key in (
             "forward_origin", "forward_from", "forward_from_chat",
             "forward_sender_name", "forward_date", "is_automatic_forward",
@@ -619,6 +620,7 @@ def show_referral_leaderboard(chat_id: int) -> None:
         display_name = str(leader.get("first_name") or "").strip()
         if not display_name:
             display_name = f"کاربر {int(leader['user_id'])}"
+        display_name = display_name.replace("[", "").replace("]", "").replace("\\n", " ")
         lines.append(
             f"{medals[index]} - [{display_name}](uid:{int(leader['user_id'])})"
             f" | {int(leader['invite_count']):,} زیرمجموعه"
