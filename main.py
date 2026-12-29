@@ -456,11 +456,12 @@ def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int
     if not result.get("ok"):
         answer_callback(callback_id, "این درخواست قبلاً بررسی شده یا وجود ندارد.")
         return
+    if action == "approve":
+        notify_withdrawal_channel(request)
     answer_callback(callback_id, "درخواست ثبت شد.")
     if action == "approve":
         send_message(result["user_id"], f"✅ درخواست برداشت شما به مبلغ {result['amount']:,} تومان توسط تیم مدیریتی تأیید شد.")
         send_message(chat_id, f"✅ درخواست شماره {request_id} تأیید شد.")
-        notify_withdrawal_channel(request)
     else:
         send_message(result["user_id"], f"❌ درخواست برداشت شما رد شد و مبلغ {result['amount']:,} تومان به کیف پول شما برگشت.")
         send_message(chat_id, f"❌ درخواست شماره {request_id} رد شد و مبلغ به کیف پول کاربر برگشت.")
