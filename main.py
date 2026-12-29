@@ -364,7 +364,7 @@ def notify_admins_withdrawal(request_id: int) -> None:
     now = datetime.now().astimezone()
     date_text = persian_digits(now.strftime("%Y/%m/%d"))
     time_text = persian_digits(now.strftime("%H:%M"))
-    method_text = "پاکت هدیه" if request["method"] == "gift" else "کارت (اطلاعات آزمایشی)"
+    method_text = "🎁 پاکت هدیه" if request["method"] == "gift" else "💳 کارت بانکی"
     message = (
         "🆕 درخواست جدید پرداخت\n"
         f"آیدی درخواست‌دهنده: {username}\n"
@@ -376,7 +376,7 @@ def notify_admins_withdrawal(request_id: int) -> None:
     )
     if request["method"] == "card":
         message += (
-            f"\nشماره کارت آزمایشی: {request['card_number']}"
+            f"\nشماره کارت: {request['card_number']}"
             f"\nنام صاحب کارت: {request['cardholder']}"
         )
     message += "\n\nاین درخواست را تأیید می‌کنی؟"
@@ -852,9 +852,8 @@ def handle_user_message(message: dict[str, Any]) -> None:
             database.set_user_state(user_id, "withdraw_card", details)
             send_message(
                 chat_id,
-                "اطلاعات کارت آزمایشی و نام صاحب آن را ارسال کنید.\n"
-                "فقط اطلاعات ساختگی و غیرواقعی وارد کنید؛ شماره کارت بانکی واقعی ارسال نکنید.\n"
-                "نمونه:\\nTEST-12345\\nنام آزمایشی",
+                "لطفاً شماره کارت بانکی خود را همراه با نام صاحب کارت ارسال کنید 🙏🏻\n\n"
+                "نمونه:\\n6037 9912 3456 7890\\nنام و نام خانوادگی",
             )
         else:
             ask_withdrawal_confirmation(chat_id, user_id, details)
@@ -863,13 +862,21 @@ def handle_user_message(message: dict[str, Any]) -> None:
     if current_state and current_state["state"] == "withdraw_card":
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if len(lines) >= 2:
-            card_number, cardholder = lines[0], " ".join(lines[1:])
+            raw_card_number, cardholder = lines[0], " ".join(lines[1:])
         else:
             pieces = text.split()
             if len(pieces) < 2:
-                send_message(chat_id, "لطفاً شناسه کارت آزمایشی و نام صاحب آن را در دو خط یا با فاصله ارسال کن.")
+                send_message(chat_id, "لطفاً شماره کارت ۱۶ رقمی را همراه با نام و نام خانوادگی صاحب کارت بفرستید. 🙏🏻\nمثال:\n6037 9912 3456 7890\nنام و نام خانوادگی")
                 return
-            card_number, cardholder = pieces[0], " ".join(pieces[1:])
+            raw_card_number, cardholder = pieces[0], " ".join(pieces[1:])
+        normalized_card = raw_card_number.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
+        card_number = "".join(ch for ch in normalized_card if ch.isdigit())
+        if len(card_number) != 16:
+            send_message(chat_id, "شماره کارت معتبر نیست. لطفاً شماره کارت ۱۶ رقمی را دوباره ارسال کنید. 🙏🏻")
+            return
+        if not cardholder.strip() or not any(ch.isalpha() for ch in cardholder):
+            send_message(chat_id, "لطفاً نام و نام خانوادگی صاحب کارت را هم همراه شماره کارت ارسال کنید. 🙏🏻")
+            return
         details = dict(current_state["data"])
         details["card_number"] = card_number
         details["cardholder"] = cardholder
