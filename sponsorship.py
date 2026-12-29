@@ -230,12 +230,11 @@ def require_membership(user_id: int, chat_id: int, bot_id: int) -> bool:
 def start_sponsor(chat_id: int, user_id: int) -> None:
     text = (
         "📢 شرایط اسپانسر شدن\n\n"
-        "برای اسپانسر شدن، تعداد ممبر موردنظرت را سفارش می‌دهی و پس از بررسی و تأیید، "
+        "🎯 برای اسپانسر شدن، تعداد ممبر موردنظرت را سفارش می‌دهی و پس از بررسی و تأیید، "
         "کانال شما در بخش جوین اجباری ربات قرار می‌گیرد.\n\n"
         "⚠️ توجه داشته باشید ربات باید در کانال شما ادمین باشد تا امکان بررسی وضعیت سفارش وجود داشته باشد.\n\n"
-        "با تأیید شرایط، آیدی کانال خود را به‌صورت یوزرنیم ارسال می‌کنی. "
+        "📝 با تأیید شرایط، آیدی کانال خود را به‌صورت یوزرنیم ارسال می‌کنی. "
         "سپس باید ربات را در کانالت ادمین کنی، تعداد ممبر را انتخاب کنی و رسید پرداخت را بفرستی.\n\n"
-        "در این نسخه، بررسی خودکار وضعیت ادمین بودن ربات فعال نیست."
     )
     _send_message(chat_id, text, {
         "inline_keyboard": [[
@@ -531,11 +530,11 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             _cancel(chat_id, user_id)
         elif action == "accept":
             database.set_user_state(user_id, "sponsor_channel", {})
-            _send_message(chat_id, "آیدی کانال خود را به‌صورت یوزرنیم ارسال کنید.\nمثال: @channelname\n\nبرای لغو، دکمه لغو را بزنید.", {
+            _send_message(chat_id, "📢 آیدی کانال خود را به‌صورت یوزرنیم ارسال کنید.\nمثال: @channelname\n\nبرای لغو، دکمه لغو را بزنید.", {
                 "inline_keyboard": [[{"text": "❌ لغو", "callback_data": "sponsor:cancel"}]]
             })
         elif action == "admin_failed":
-            _send_message(chat_id, "اشکالی ندارد. ابتدا از بخش مدیریت کانال، ربات را به‌عنوان ادمین اضافه کنید و سپس دکمه «ربات را ادمین کردم» را بزنید.", {
+            _send_message(chat_id, "⚠️ اشکالی ندارد. ابتدا از بخش مدیریت کانال، ربات را به‌عنوان ادمین اضافه کنید و سپس دکمه «ربات را ادمین کردم» را بزنید.", {
                 "inline_keyboard": [
                     [{"text": "✅ ربات را ادمین کردم", "callback_data": "sponsor:admin_done"}],
                     [{"text": "❌ لغو", "callback_data": "sponsor:cancel"}],
@@ -549,13 +548,13 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             channel_id = int(state["data"]["channel_id"])
             try:
                 if not _bot_is_admin(_api_request, channel_id, bot_id):
-                    _send_message(chat_id, "هنوز دسترسی ادمین ربات در کانال تأیید نشد. ربات را ادمین کنید و دوباره امتحان کنید.")
+                    _send_message(chat_id, "❌ ربات هنوز ادمین کانال نیست یا دسترسی لازم را ندارد. لطفاً ربات را ادمین کنید و سپس دوباره دکمه «ربات را ادمین کردم» را بزنید.")
                     return True
             except Exception:
-                _send_message(chat_id, "بررسی ادمین بودن ربات ناموفق بود. مطمئن شوید ربات در کانال ادمین است و دوباره بزنید.")
+                _send_message(chat_id, "⚠️ بررسی وضعیت ادمین ربات با خطا روبه‌رو شد. ربات را در کانال ادمین کنید و چند لحظه بعد دوباره امتحان کنید.")
                 return True
             database.set_user_state(user_id, "sponsor_count", state["data"])
-            _send_message(chat_id, "ممبر موردنظرت را انتخاب کن. یک عدد از ۱ تا ۱۰۰۰ بفرست.")
+            _send_message(chat_id, "👥 تعداد ممبر موردنظرت را انتخاب کن؛ یک عدد از ۱ تا ۱۰۰۰ بفرست.")
         elif action == "confirm":
             state = database.get_user_state(user_id)
             if not state or state["state"] != "sponsor_confirm":
@@ -685,7 +684,7 @@ def handle_message(message: dict[str, Any]) -> bool:
     if state["state"] == "sponsor_channel":
         username = _username(text)
         if not username:
-            _send_message(chat_id, "آیدی کانال باید به شکل @channelname باشد. دوباره بفرست یا لغو کن.")
+            _send_message(chat_id, "⚠️ آیدی کانال باید به شکل @channelname باشد. دوباره بفرست یا لغو کن.")
             return True
         try:
             info = _chat_info(_api_request, username)
@@ -695,7 +694,7 @@ def handle_message(message: dict[str, Any]) -> bool:
                 "channel_title": str(info.get("title") or username),
             }
             database.set_user_state(user_id, "sponsor_wait_admin", data)
-            _send_message(chat_id, "کانال شما بررسی شد!\nحالا ربات را در کانال خود ادمین کنید.", {
+            _send_message(chat_id, "✅ کانال شما با موفقیت شناسایی شد!\n🔐 حالا ربات را در کانال خود ادمین کنید.", {
                 "inline_keyboard": [
                     [{"text": "نتونستم ربات رو ادمین کنم!", "callback_data": "sponsor:admin_failed"}],
                     [{"text": "ربات رو ادمین کردم", "callback_data": "sponsor:admin_done"}],
@@ -703,7 +702,7 @@ def handle_message(message: dict[str, Any]) -> bool:
                 ]
             })
         except Exception:
-            _send_message(chat_id, "کانالی با این یوزرنیم پیدا نشد یا دسترسی بررسی آن وجود ندارد. آیدی را بررسی و دوباره ارسال کن.")
+            _send_message(chat_id, "❌ کانالی با این یوزرنیم پیدا نشد یا دسترسی بررسی آن وجود ندارد. آیدی را بررسی و دوباره ارسال کن.")
         return True
 
     return False
