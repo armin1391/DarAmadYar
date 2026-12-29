@@ -582,7 +582,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
         elif action == "paid":
             state = database.get_user_state(user_id)
             if not state or state["state"] != "sponsor_wait_payment":
-                _send_message(chat_id, "سفارش فعالی پیدا نشد.")
+                _send_message(chat_id, "🔎 سفارش فعالی پیدا نشد.")
                 return True
             database.set_user_state(user_id, "sponsor_receipt", state["data"])
             _send_message(chat_id, "🧾 لطفاً تصویر رسید ساختگیِ آزمایشی را همین‌جا ارسال کنید.", {
