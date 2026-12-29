@@ -26,7 +26,7 @@ BOT_ID = 0
 GLOBAL_SEND_INTERVAL = float(getattr(config, "GLOBAL_SEND_INTERVAL", 0.12))
 CHAT_SEND_INTERVAL = float(getattr(config, "CHAT_SEND_INTERVAL", 1.1))
 _last_global_send = 0.0
-_last_chat_send: dict[int, float] = {}
+_last_chat_send: dict[str, float] = {}
 _referral_notification_queue: queue.Queue = queue.Queue()
 REFERRAL_MONITOR_BATCH_SIZE = 20
 REFERRAL_MONITOR_INTERVAL = 5.0
@@ -38,6 +38,16 @@ MAIN_KEYBOARD = {
         [{"text": "💰 کیف پول"}, {"text": "💸 برداشت از کیف پول"}],
     ],
     "resize_keyboard": True,
+}
+
+
+CANCEL_TEXTS = {"لغو", "انصراف", "❌ لغو", "❌ انصراف", "/cancel"}
+NAVIGATION_TEXTS = {
+    "📖 راهنما", "کسب درآمد", "🟢 کسب درآمد", "💵 کسب درآمد",
+    "اسپانسر شدن", "🔵 اسپانسر شدن", "📢 اسپانسر شدن",
+    "💰 کیف پول", "💸 برداشت از کیف پول", "🛠 پنل مدیریت", "/admin",
+    "🏦 خزانه درآمدیار", "📢 مدیریت جوین اجباری", "📋 درخواست‌های اسپانسر",
+    "💳 تنظیمات پرداخت اسپانسر", "🏠 بازگشت به صفحه اصلی", "📊 آمار ربات",
 }
 
 
@@ -122,22 +132,23 @@ def api_request(
     raise RuntimeError("ارتباط با API بله ناموفق بود.")
 
 
-def _wait_before_send(chat_id: int) -> None:
+def _wait_before_send(chat_id: int | str) -> None:
     global _last_global_send
+    chat_key = str(chat_id)
     now = time.monotonic()
     wait = max(
         GLOBAL_SEND_INTERVAL - (now - _last_global_send),
-        CHAT_SEND_INTERVAL - (now - _last_chat_send.get(int(chat_id), 0.0)),
+        CHAT_SEND_INTERVAL - (now - _last_chat_send.get(chat_key, 0.0)),
         0.0,
     )
     if wait:
         time.sleep(wait)
     sent_at = time.monotonic()
     _last_global_send = sent_at
-    _last_chat_send[int(chat_id)] = sent_at
+    _last_chat_send[chat_key] = sent_at
 
 
-def send_message(chat_id: int, text: str, keyboard: dict | None = None) -> None:
+def send_message(chat_id: int | str, text: str, keyboard: dict | None = None) -> None:
     _wait_before_send(chat_id)
     payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
     if keyboard is MAIN_KEYBOARD:
@@ -376,6 +387,50 @@ def notify_admins_withdrawal(request_id: int) -> None:
             logger.warning("ارسال درخواست برداشت به ادمین %s ناموفق بود: %s", admin_id, exc)
 
 
+def notify_withdrawal_channel(request: dict[str, Any]) -> None:
+    """اعلام برداشت تأییدشده در کانال اصلی؛ خطای ارسال نباید وضعیت مالی را برگرداند."""
+    channel = str(
+        getattr(
+            config,
+            "WITHDRAWAL_ANNOUNCEMENT_CHANNEL",
+            getattr(config, "MAIN_CHANNEL_USERNAME", ""),
+        ) or ""
+    ).strip()
+    if not channel:
+        logger.warning("کانال اعلام برداشت در config.py تنظیم نشده است.")
+        return
+    if not channel.startswith("@") and not channel.lstrip("-").isdigit():
+        channel = "@" + channel
+
+    user_id = int(request["user_id"])
+    display_name = (
+        "@" + str(request["username"]).lstrip("@")
+        if request.get("username")
+        else str(request.get("first_name") or f"کاربر {user_id}")
+    )
+    bot_username = BOT_USERNAME or "Daramad_yarbot"
+    message = (
+        f"🎉 [{display_name}](uid:{user_id}) پاداش اعتمادش رو دریافت کرد! 🎊\n\n"
+        f"💸 میزان برداشت از ربات: {int(request['amount']):,} تومان\n"
+        "🚀 تو هم می‌تونی به جمع ما بپیوندی و درآمد داشته باشی!\n"
+        "فقط کافیه همین الان وارد ربات ما بشی و شروع کنی:\n\n"
+        "📢 دیگه منتظر چی هستی؟\n"
+        f"👉 آیدی بات @{bot_username}"
+    )
+    keyboard = {
+        "inline_keyboard": [[
+            {
+                "text": "🚀 ورود به ربات و کسب درآمد",
+                "url": f"https://ble.ir/{bot_username}?start=earn",
+            }
+        ]]
+    }
+    try:
+        send_message(channel, message, keyboard)
+    except Exception as exc:
+        logger.warning("اعلام برداشت شماره %s در کانال %s ناموفق بود: %s", request.get("id"), channel, exc)
+
+
 def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int, chat_id: int) -> None:
     parts = data.split(":")
     if len(parts) != 3:
@@ -405,6 +460,7 @@ def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int
     if action == "approve":
         send_message(result["user_id"], f"✅ درخواست برداشت شما به مبلغ {result['amount']:,} تومان توسط تیم مدیریتی تأیید شد.")
         send_message(chat_id, f"✅ درخواست شماره {request_id} تأیید شد.")
+        notify_withdrawal_channel(request)
     else:
         send_message(result["user_id"], f"❌ درخواست برداشت شما رد شد و مبلغ {result['amount']:,} تومان به کیف پول شما برگشت.")
         send_message(chat_id, f"❌ درخواست شماره {request_id} رد شد و مبلغ به کیف پول کاربر برگشت.")
@@ -552,7 +608,17 @@ def handle_callback(callback: dict[str, Any]) -> None:
     try:
         if data == "membership:check":
             sponsorship.handle_callback(callback, BOT_ID)
+            if user_id is not None and chat_id is not None:
+                pending_action = database.get_user_state(int(user_id))
+                if pending_action and pending_action.get("state") == "open_earning_after_membership":
+                    if sponsorship.require_membership(int(user_id), int(chat_id), BOT_ID):
+                        database.clear_user_state(int(user_id))
+                        show_earning(int(chat_id), int(user_id))
             return
+
+        if data.startswith(("earning:", "treasury:", "required:", "sponsorpay:")):
+            if user_id is not None:
+                database.clear_user_state(int(user_id))
 
         if data.startswith("treasury:") and chat_id is not None and user_id is not None:
             if not is_admin(int(user_id)):
@@ -662,6 +728,8 @@ def handle_user_message(message: dict[str, Any]) -> None:
         return
 
     if text.startswith("/start") or text in ("استارت", "شروع"):
+        database.clear_user_state(user_id)
+        start_payload = text.split(maxsplit=1)[1].strip() if text.startswith("/start") and len(text.split(maxsplit=1)) > 1 else ""
         referrer_id = parse_referrer(text) if text.startswith("/start") else None
         result = database.register_user(
             user_id=user_id,
@@ -681,8 +749,14 @@ def handle_user_message(message: dict[str, Any]) -> None:
                 )
             except Exception as exc:
                 logger.warning("ارسال اعلان ورود زیرمجموعه ناموفق بود: %s", exc)
+        if start_payload == "earn":
+            database.set_user_state(user_id, "open_earning_after_membership", {})
         if sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
-            show_main_menu(chat_id, user.get("first_name", ""), user_id)
+            if start_payload == "earn":
+                database.clear_user_state(user_id)
+                show_earning(chat_id, user_id)
+            else:
+                show_main_menu(chat_id, user.get("first_name", ""), user_id)
         return
 
     database.register_user(
@@ -691,8 +765,17 @@ def handle_user_message(message: dict[str, Any]) -> None:
         username=user.get("username"),
     )
 
+    if text in CANCEL_TEXTS:
+        database.clear_user_state(user_id)
+        if sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
+            show_main_menu(chat_id, user.get("first_name", ""), user_id)
+        return
+
     if not sponsorship.require_membership(user_id, int(chat_id), BOT_ID):
         return
+
+    if text in NAVIGATION_TEXTS:
+        database.clear_user_state(user_id)
 
     if text == "🏦 خزانه درآمدیار":
         if not is_admin(user_id):
