@@ -43,6 +43,9 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_wallet_transactions_user
             ON wallet_transactions(user_id, id DESC);
 
+            CREATE INDEX IF NOT EXISTS idx_users_invited_by
+            ON users(invited_by);
+
             CREATE TABLE IF NOT EXISTS referral_rewards (
                 invited_user_id INTEGER PRIMARY KEY,
                 referrer_id INTEGER NOT NULL,
@@ -476,6 +479,48 @@ def get_user_count() -> int:
         return int(row["total"])
 
 
+def get_admin_stats() -> dict:
+    """آمار کاربران بر اساس زمان ثبت‌نام و لینک دعوت."""
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_users,
+                SUM(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS today_users,
+                SUM(CASE WHEN strftime('%Y-%m', created_at, 'localtime') = strftime('%Y-%m', 'now', 'localtime') THEN 1 ELSE 0 END) AS month_users,
+                SUM(CASE WHEN invited_by IS NOT NULL THEN 1 ELSE 0 END) AS total_invited,
+                SUM(CASE WHEN invited_by IS NOT NULL AND date(created_at, 'localtime') = date('now', 'localtime') THEN 1 ELSE 0 END) AS today_invited
+            FROM users
+            """
+        ).fetchone()
+        return {key: int(row[key] or 0) for key in (
+            "total_users", "today_users", "month_users", "total_invited", "today_invited"
+        )}
+
+
+def get_top_referrers(limit: int = 10) -> list[dict]:
+    """ده معرف برتر بر اساس تعداد کل حساب‌هایی که با لینک آن‌ها ثبت شده‌اند."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT u.user_id, u.first_name, COUNT(inv.user_id) AS invite_count
+            FROM users AS u
+            JOIN users AS inv ON inv.invited_by = u.user_id
+            GROUP BY u.user_id, u.first_name
+            ORDER BY invite_count DESC, u.user_id ASC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 50)),),
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def get_all_user_ids() -> list[int]:
+    """شناسه تمام کاربران ثبت‌شده برای ارسال همگانی."""
+    with connect() as conn:
+        rows = conn.execute("SELECT user_id FROM users ORDER BY user_id ASC").fetchall()
+        return [int(row["user_id"]) for row in rows]
+
 
 def set_user_state(user_id: int, state: str, data: dict | None = None) -> None:
     import json
@@ -750,6 +795,23 @@ def remove_required_channel(channel_id: int) -> bool:
             (int(channel_id),),
         )
         return cur.rowcount > 0
+
+
+def get_pending_withdrawal_requests(limit: int = 30) -> list[dict]:
+    """درخواست‌های برداشتِ در انتظار بررسی، همراه با اطلاعات نمایشی کاربر."""
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT wr.*, u.first_name, u.username
+            FROM withdrawal_requests AS wr
+            JOIN users AS u ON u.user_id = wr.user_id
+            WHERE wr.status = 'pending'
+            ORDER BY wr.id ASC
+            LIMIT ?
+            """,
+            (max(1, min(int(limit), 100)),),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
 
 def get_pending_sponsor_orders(limit: int = 20) -> list[dict]:
