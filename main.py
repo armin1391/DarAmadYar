@@ -253,17 +253,17 @@ def start_admin_broadcast(admin_id: int, chat_id: int, message: dict[str, Any]) 
     message_id = int(message.get("message_id") or 0)
     text_content = str(message.get("text") or "")
     if not message_id:
-        send_message(chat_id, "شناسه پیام دریافت نشد؛ لطفاً دوباره پیام را بفرست.")
+        send_message(chat_id, "⚠️ شناسه پیام دریافت نشد؛ لطفاً دوباره پیام را بفرست.")
         return
     if not forwarded and not text_content.strip():
-        send_message(chat_id, "لطفاً یک متن بنویس یا پیام موردنظرت را فوروارد کن. عکس و رسانه فقط در حالت فوروارد پشتیبانی می‌شود.")
+        send_message(chat_id, "✍️ لطفاً یک متن بنویس یا پیام موردنظرت را فوروارد کن. عکس و رسانه فقط در حالت فوروارد پشتیبانی می‌شود.")
         return
     recipients = database.get_all_user_ids()
     if not recipients:
-        send_message(chat_id, "هنوز کاربری برای ارسال همگانی ثبت نشده است.")
+        send_message(chat_id, "👥 هنوز کاربری برای ارسال همگانی ثبت نشده است.")
         return
     if not _broadcast_lock.acquire(blocking=False):
-        send_message(chat_id, "یک ارسال همگانی دیگر در حال اجراست؛ لطفاً صبر کن.")
+        send_message(chat_id, "⏳ یک ارسال همگانی دیگر در حال اجراست؛ لطفاً صبر کن.")
         return
     database.clear_user_state(admin_id)
     try:
@@ -453,9 +453,9 @@ def begin_withdrawal(chat_id: int, user_id: int) -> None:
         return
     balance = database.get_wallet_balance(user_id)
     if balance <= 0:
-        send_message(chat_id, "موجودی کیف پول شما برای برداشت کافی نیست.", MAIN_KEYBOARD)
+        send_message(chat_id, "💰 موجودی کیف پول شما برای برداشت کافی نیست.", MAIN_KEYBOARD)
         return
-    send_message(chat_id, "روش برداشت خود را انتخاب کنید:", withdrawal_choice_keyboard())
+    send_message(chat_id, "💳 روش برداشت خود را انتخاب کنید:", withdrawal_choice_keyboard())
 
 
 def ask_withdrawal_confirmation(chat_id: int, user_id: int, data: dict) -> None:
@@ -553,7 +553,7 @@ def process_withdrawal_admin_callback(callback_id: str, data: str, admin_id: int
     if action == "message":
         database.set_user_state(admin_id, "withdraw_admin_message", {"request_id": request_id})
         answer_callback(callback_id)
-        send_message(chat_id, f"پیام خود برای کاربر {request['user_id']} را ارسال کنید:")
+        send_message(chat_id, f"💬 پیام خود برای کاربر {request['user_id']} را ارسال کنید:")
         return
     if action not in ("approve", "reject"):
         answer_callback(callback_id, "عملیات نامعتبر است.")
@@ -655,7 +655,7 @@ def show_pending_withdrawals(chat_id: int, user_id: int) -> None:
                 f"\nنام صاحب کارت: {request.get('cardholder') or 'ثبت نشده'}"
             )
         send_message(chat_id, caption, admin_withdrawal_keyboard(int(request["id"])))
-    send_message(chat_id, "پایان فهرست درخواست‌های برداشت.")
+    send_message(chat_id, "🏁 پایان فهرست درخواست‌های برداشت.")
     sponsorship.show_admin_panel(chat_id, user_id)
 
 
@@ -802,7 +802,7 @@ def handle_callback(callback: dict[str, Any]) -> None:
             if action == "deposit":
                 database.set_user_state(int(user_id), "treasury_deposit_amount", {})
                 answer_callback(callback_id)
-                send_message(int(chat_id), "مبلغی را که می‌خواهی به خزانه اضافه کنی، به تومان وارد کن:")
+                send_message(int(chat_id), "💰 مبلغی را که می‌خواهی به خزانه اضافه کنی، به تومان وارد کن:")
             elif action == "refresh":
                 answer_callback(callback_id, "موجودی به‌روزرسانی شد.")
                 show_treasury_admin(int(chat_id), int(user_id))
@@ -1023,7 +1023,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
         request = database.get_withdrawal_request(int(current_state["data"].get("request_id", 0)))
         database.clear_user_state(user_id)
         if not request:
-            send_message(chat_id, "درخواست برداشت پیدا نشد.")
+            send_message(chat_id, "🔎 درخواست برداشت پیدا نشد.")
             return
         send_message(
             int(request["user_id"]),
@@ -1038,14 +1038,14 @@ def handle_user_message(message: dict[str, Any]) -> None:
         try:
             amount = int(normalized)
         except ValueError:
-            send_message(chat_id, "لطفاً مبلغ را فقط به‌صورت عدد وارد کن.")
+            send_message(chat_id, "🔢 لطفاً مبلغ را فقط به‌صورت عدد وارد کن.")
             return
         if amount <= 0:
-            send_message(chat_id, "مبلغ باید بیشتر از صفر باشد.")
+            send_message(chat_id, "⚠️ مبلغ باید بیشتر از صفر باشد.")
             return
         balance = database.get_wallet_balance(user_id)
         if amount > balance:
-            send_message(chat_id, f"موجودی شما کافی نیست. موجودی فعلی: {balance:,} تومان")
+            send_message(chat_id, f"💰 موجودی شما کافی نیست. موجودی فعلی: {balance:,} تومان")
             return
         treasury = database.get_treasury_summary()
         if amount > treasury["available"]:
