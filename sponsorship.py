@@ -232,11 +232,10 @@ def start_sponsor(chat_id: int, user_id: int) -> None:
         "📢 شرایط اسپانسر شدن\n\n"
         "برای اسپانسر شدن، تعداد ممبر موردنظرت را سفارش می‌دهی و پس از بررسی و تأیید، "
         "کانال شما در بخش جوین اجباری ربات قرار می‌گیرد.\n\n"
-        "⚠️ توجه داشته باشید ربات باید تا ۷ روز پس از تکمیل سفارش در کانال شما ادمین باقی بماند "
-        "تا امکان بررسی وضعیت سفارش وجود داشته باشد.\n\n"
+        "⚠️ توجه داشته باشید ربات باید در کانال شما ادمین باشد تا امکان بررسی وضعیت سفارش وجود داشته باشد.\n\n"
         "با تأیید شرایط، آیدی کانال خود را به‌صورت یوزرنیم ارسال می‌کنی. "
         "سپس باید ربات را در کانالت ادمین کنی، تعداد ممبر را انتخاب کنی و رسید پرداخت را بفرستی.\n\n"
-        "در این نسخه، کنترل خودکار ۷ روزه هنوز فعال نیست."
+        "در این نسخه، بررسی خودکار وضعیت ادمین بودن ربات فعال نیست."
     )
     _send_message(chat_id, text, {
         "inline_keyboard": [[
@@ -444,8 +443,10 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
     if data == "membership:check":
         _answer_callback(str(callback.get("id", "")), "در حال بررسی عضویت...")
         if require_membership(user_id, chat_id, bot_id):
-            _send_message(chat_id, "✅ عضویت شما تأیید شد.", _keyboard_for_user(user_id))
-            _send_message(chat_id, "به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
+            pending_action = database.get_user_state(user_id)
+            if not pending_action or pending_action.get("state") != "open_earning_after_membership":
+                _send_message(chat_id, "✅ عضویت شما تأیید شد.", _keyboard_for_user(user_id))
+                _send_message(chat_id, "به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
         return True
 
     if data.startswith("sponsorpay:"):
@@ -692,7 +693,7 @@ def handle_message(message: dict[str, Any]) -> bool:
                 "channel_title": str(info.get("title") or username),
             }
             database.set_user_state(user_id, "sponsor_wait_admin", data)
-            _send_message(chat_id, "کانال شما بررسی شد!\nحالا ربات را در کانال خود ادمین کنید و تا ۷ روز بعد از تکمیل سفارش، ربات را از ادمینی حذف نکنید.", {
+            _send_message(chat_id, "کانال شما بررسی شد!\nحالا ربات را در کانال خود ادمین کنید.", {
                 "inline_keyboard": [
                     [{"text": "نتونستم ربات رو ادمین کنم!", "callback_data": "sponsor:admin_failed"}],
                     [{"text": "ربات رو ادمین کردم", "callback_data": "sponsor:admin_done"}],
