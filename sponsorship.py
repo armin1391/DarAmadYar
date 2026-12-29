@@ -300,7 +300,7 @@ def show_pending_sponsor_orders(chat_id: int, user_id: int) -> None:
                 pass
         _send_message(chat_id, caption, keyboard)
 
-    _send_message(chat_id, "پایان فهرست درخواست‌های در انتظار بررسی.", _admin_panel_keyboard())
+    _send_message(chat_id, "🏁 پایان فهرست درخواست‌های در انتظار بررسی.", _admin_panel_keyboard())
 
 
 def show_payment_settings(chat_id: int, user_id: int) -> None:
@@ -393,25 +393,25 @@ def _handle_sponsor_admin_callback(data: str, admin_id: int, chat_id: int, bot_i
         return True
     parts = data.split(":")
     if len(parts) != 3 or parts[1] not in ("approve", "reject"):
-        _send_message(chat_id, "درخواست نامعتبر است.")
+        _send_message(chat_id, "⚠️ درخواست نامعتبر است.")
         return True
     order_id = int(parts[2])
     approve = parts[1] == "approve"
     if approve:
         order = database.get_sponsor_order(order_id)
         if not order:
-            _send_message(chat_id, "سفارش پیدا نشد.")
+            _send_message(chat_id, "🔎 سفارش پیدا نشد.")
             return True
         try:
             if not _bot_is_admin(_api_request, int(order["channel_id"]), bot_id):
-                _send_message(chat_id, "ربات دیگر در کانال ادمین نیست؛ سفارش تأیید نشد تا جوین اجباری خراب نشود.")
+                _send_message(chat_id, "❌ ربات دیگر در کانال ادمین نیست؛ سفارش تأیید نشد تا جوین اجباری دچار مشکل نشود.")
                 return True
         except Exception:
-            _send_message(chat_id, "بررسی دسترسی ربات در کانال ناموفق بود؛ فعلاً سفارش تأیید نشد.")
+            _send_message(chat_id, "⚠️ بررسی دسترسی ربات در کانال ناموفق بود؛ فعلاً سفارش تأیید نشد.")
             return True
     result = database.review_sponsor_order(order_id, admin_id, approve)
     if not result.get("ok"):
-        _send_message(chat_id, "این درخواست قبلاً بررسی شده یا وجود ندارد.")
+        _send_message(chat_id, "⚠️ این درخواست قبلاً بررسی شده یا وجود ندارد.")
         return True
     if approve:
         _send_message(
@@ -447,7 +447,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
             pending_action = database.get_user_state(user_id)
             if not pending_action or pending_action.get("state") != "open_earning_after_membership":
                 _send_message(chat_id, "✅ عضویت شما تأیید شد.", _keyboard_for_user(user_id))
-                _send_message(chat_id, "به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
+                _send_message(chat_id, "🏠 به منوی اصلی خوش آمدی.", _keyboard_for_user(user_id))
         return True
 
     if data.startswith("sponsorpay:"):
@@ -476,14 +476,14 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
         if action == "card":
             database.set_user_state(user_id, "sponsor_payment_card_input", {})
             _answer_callback(str(callback.get("id", "")))
-            _send_message(chat_id, "شماره کارت ۱۶ رقمی را بدون فاصله یا با فاصله ارسال کنید. این اطلاعات فقط در دیتابیس ربات ذخیره می‌شود.")
+            _send_message(chat_id, "💳 شماره کارت ۱۶ رقمی را بدون فاصله یا با فاصله ارسال کنید. این اطلاعات فقط در دیتابیس ربات ذخیره می‌شود.")
             return True
         if action == "toggle":
             current = database.get_app_setting("sponsor_payment_method", "bale")
             if current == "bale":
                 if not database.get_app_setting("sponsor_payment_card", "").strip():
                     _answer_callback(str(callback.get("id", "")), "ابتدا شماره کارت را ثبت کنید.")
-                    _send_message(chat_id, "برای فعال‌کردن کارت‌به‌کارت، ابتدا گزینه «تغییر شماره کارت» را انتخاب و شماره کارت را ثبت کنید.")
+                    _send_message(chat_id, "💳 برای فعال‌کردن کارت‌به‌کارت، ابتدا گزینه «تغییر شماره کارت» را انتخاب و شماره کارت را ثبت کنید.")
                     return True
                 new_method = "card"
             else:
@@ -507,7 +507,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
         if len(parts) == 2 and parts[1] == "add":
             database.set_user_state(user_id, "required_add_channel", {})
             _answer_callback(str(callback.get("id", "")))
-            _send_message(chat_id, "آیدی کانال را به‌صورت یوزرنیم و با @ بفرستید:")
+            _send_message(chat_id, "📢 آیدی کانال را به‌صورت یوزرنیم و با @ بفرستید:")
             return True
         if len(parts) == 2 and parts[1] == "back":
             _answer_callback(str(callback.get("id", "")))
@@ -543,7 +543,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
         elif action == "admin_done":
             state = database.get_user_state(user_id)
             if not state or state["state"] != "sponsor_wait_admin":
-                _send_message(chat_id, "درخواست فعالی پیدا نشد.")
+                _send_message(chat_id, "🔎 درخواست فعالی پیدا نشد.")
                 return True
             channel_id = int(state["data"]["channel_id"])
             try:
@@ -558,11 +558,11 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
         elif action == "confirm":
             state = database.get_user_state(user_id)
             if not state or state["state"] != "sponsor_confirm":
-                _send_message(chat_id, "سفارش فعالی پیدا نشد.")
+                _send_message(chat_id, "🔎 سفارش فعالی پیدا نشد.")
                 return True
             card = str(getattr(config, "SPONSOR_PAYMENT_CARD", "")).strip()
             if not card.startswith("TEST-"):
-                _send_message(chat_id, "این نسخه فقط حالت آزمایشی دارد. در config.py یک شناسه ساختگی با TEST- تنظیم کنید؛ اطلاعات کارت بانکی واقعی وارد نکنید.")
+                _send_message(chat_id, "🧪 این نسخه فقط حالت آزمایشی دارد. در config.py یک شناسه ساختگی با TEST- تنظیم کنید؛ اطلاعات کارت بانکی واقعی وارد نکنید.")
                 return True
             amount = int(state["data"]["amount"])
             database.set_user_state(user_id, "sponsor_wait_payment", state["data"])
@@ -585,7 +585,7 @@ def handle_callback(callback: dict[str, Any], bot_id: int) -> bool:
                 _send_message(chat_id, "سفارش فعالی پیدا نشد.")
                 return True
             database.set_user_state(user_id, "sponsor_receipt", state["data"])
-            _send_message(chat_id, "لطفاً تصویر رسید ساختگیِ آزمایشی را همین‌جا ارسال کنید.", {
+            _send_message(chat_id, "🧾 لطفاً تصویر رسید ساختگیِ آزمایشی را همین‌جا ارسال کنید.", {
                 "inline_keyboard": [[{"text": "❌ لغو", "callback_data": "sponsor:cancel"}]]
             })
         return True
@@ -621,13 +621,13 @@ def handle_message(message: dict[str, Any]) -> bool:
         return True
 
     if text == "🏠 بازگشت به صفحه اصلی":
-        _send_message(chat_id, "صفحه اصلی", _keyboard_for_user(user_id))
+        _send_message(chat_id, "🏠 صفحه اصلی", _keyboard_for_user(user_id))
         return True
 
     if state and state["state"] == "required_add_channel":
         username = _username(text)
         if not username:
-            _send_message(chat_id, "یوزرنیم معتبر بفرستید؛ مانند @channelname")
+            _send_message(chat_id, "⚠️ یوزرنیم معتبر بفرستید؛ مانند @channelname")
             return True
         try:
             info = _chat_info(_api_request, username)
@@ -659,7 +659,7 @@ def handle_message(message: dict[str, Any]) -> bool:
             _send_message(chat_id, f"✅ کانال {username} به جوین اجباری اضافه شد.")
             show_required_channels(chat_id, user_id)
         except Exception as exc:
-            _send_message(chat_id, f"کانال بررسی نشد: {exc}")
+            _send_message(chat_id, f"⚠️ کانال بررسی نشد: {exc}")
         return True
 
     if state and state.get("state") == "sponsor_payment_card_input":
@@ -670,7 +670,7 @@ def handle_message(message: dict[str, Any]) -> bool:
         normalized = text.translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"))
         card_number = "".join(ch for ch in normalized if ch.isdigit())
         if len(card_number) != 16:
-            _send_message(chat_id, "شماره کارت معتبر نیست. لطفاً دقیقاً ۱۶ رقم ارسال کنید.")
+            _send_message(chat_id, "⚠️ شماره کارت معتبر نیست. لطفاً دقیقاً ۱۶ رقم ارسال کنید.")
             return True
         database.set_app_setting("sponsor_payment_card", card_number)
         database.clear_user_state(user_id)
