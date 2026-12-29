@@ -389,13 +389,7 @@ def notify_admins_withdrawal(request_id: int) -> None:
 
 def notify_withdrawal_channel(request: dict[str, Any]) -> None:
     """اعلام برداشت تأییدشده در کانال اصلی؛ خطای ارسال نباید وضعیت مالی را برگرداند."""
-    channel = str(
-        getattr(
-            config,
-            "WITHDRAWAL_ANNOUNCEMENT_CHANNEL",
-            getattr(config, "MAIN_CHANNEL_USERNAME", ""),
-        ) or ""
-    ).strip()
+    channel = str(getattr(config, "MAIN_CHANNEL_USERNAME", "") or "").strip()
     if not channel:
         logger.warning("کانال اعلام برداشت در config.py تنظیم نشده است.")
         return
