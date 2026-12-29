@@ -853,7 +853,7 @@ def handle_user_message(message: dict[str, Any]) -> None:
             send_message(
                 chat_id,
                 "لطفاً شماره کارت بانکی خود را همراه با نام صاحب کارت ارسال کنید 🙏🏻\n\n"
-                "نمونه:\\n6037 9912 3456 7890\\nنام و نام خانوادگی",
+                "نمونه:\n6037 9912 3456 7890\nنام و نام خانوادگی",
             )
         else:
             ask_withdrawal_confirmation(chat_id, user_id, details)
